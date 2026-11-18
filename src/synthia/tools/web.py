@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 from collections.abc import Awaitable, Callable, Sequence
-from html.parser import HTMLParser
-from typing import Annotated, Final, override
+from dataclasses import dataclass
+from html import unescape
+from types import MappingProxyType
+from typing import Annotated, Final
 
 import httpx
 from pydantic import Field
@@ -67,46 +70,113 @@ _BLOCKS: Final = frozenset(
         "title",
     }
 )
+# Where markup can start; any other "<" is text and is skipped by the search itself.
+_MARKUP: Final = re.compile(r"<[/!?A-Za-z]")
+_TAG_OPEN: Final = re.compile(r"<(?P<slash>/?)(?P<name>[A-Za-z][^\s/>]*)")
+# A quote right after "=" starts a value that may hold ">"; anywhere else a
+# quote is an ordinary character (alt=it's). The tag ends at the first ">"
+# outside a value.
+_TAG_STOP: Final = re.compile(r"=\s*(?P<quote>[\"'])|>")
+# Script and style content is not HTML: it runs to its own end tag. ASCII, so
+# a look-alike letter (U+017F in "</script>") cannot end it early.
+_RAW_TEXT: Final = MappingProxyType(
+    {
+        name: re.compile(rf"</{name}(?=[\s/>]|\Z)", re.IGNORECASE | re.ASCII)
+        for name in ("script", "style")
+    }
+)
 
 
-class _VisibleText(HTMLParser):
-    """Collects the text a reader would see, a line per block."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._hidden = 0
-        self._parts: list[str] = []
-
-    @override
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _HIDDEN:
-            self._hidden += 1
-        elif tag in _BLOCKS:
-            self._parts.append("\n")
-
-    @override
-    def handle_endtag(self, tag: str) -> None:
-        if tag in _HIDDEN:
-            self._hidden = max(0, self._hidden - 1)
-        elif tag in _BLOCKS:
-            self._parts.append("\n")
-
-    @override
-    def handle_data(self, data: str) -> None:
-        if not self._hidden:
-            self._parts.append(data)
-
-    def text(self) -> str:
-        lines = (" ".join(line.split()) for line in "".join(self._parts).splitlines())
-        return "\n".join(line for line in lines if line)
+@dataclass(frozen=True, slots=True)
+class _Tag:
+    name: str
+    closing: bool
+    self_closing: bool
+    after: int
 
 
 def visible_text(html: str) -> str:
-    """Return the visible text of an HTML page, without scripts or styles."""
-    parser = _VisibleText()
-    parser.feed(html)
-    parser.close()
-    return parser.text()
+    """Return the visible text of an HTML page, without scripts or styles.
+
+    One forward pass: every search starts where the last one ended, so the time
+    grows with the page's length however its markup is broken. The standard
+    library's parser rescans unfinished markup and can take minutes on a few
+    kilobytes of it.
+    """
+    parts: list[str] = []
+    hidden = 0
+    at = 0
+    while (markup := _MARKUP.search(html, at)) is not None:
+        if not hidden:
+            parts.append(_unescaped(html[at : markup.start()]))
+        tag = _tag_at(html, markup.start())
+        if tag is None:
+            at = _after_other_markup(html, markup.start())
+        else:
+            hidden, at = _after_tag(html, tag, hidden, parts)
+    if not hidden:
+        parts.append(_unescaped(html[at:]))
+    lines = (" ".join(line.split()) for line in "".join(parts).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def _unescaped(text: str) -> str:
+    try:
+        return unescape(text)
+    except ValueError:
+        # A numeric reference longer than int() reads (4,300 digits) is left
+        # as written instead of failing the whole fetch.
+        return text
+
+
+def _tag_at(html: str, lt: int) -> _Tag | None:
+    """The start or end tag that begins at ``lt``, or None for other markup."""
+    opened = _TAG_OPEN.match(html, lt)
+    if opened is None:
+        return None
+    name, closing = opened["name"].lower(), bool(opened["slash"])
+    at = opened.end()
+    while (stop := _TAG_STOP.search(html, at)) is not None:
+        if stop["quote"] is None:
+            self_closing = html[stop.start() - 1] == "/"
+            return _Tag(
+                name, closing=closing, self_closing=self_closing, after=stop.end()
+            )
+        quote_end = html.find(stop["quote"], stop.end())
+        if quote_end == -1:
+            # A value that is never closed ends at the tag's next ">".
+            tag_end = html.find(">", stop.end())
+            if tag_end == -1:
+                break
+            return _Tag(name, closing=closing, self_closing=False, after=tag_end + 1)
+        at = quote_end + 1
+    return _Tag(name, closing=closing, self_closing=False, after=len(html))
+
+
+def _after_tag(html: str, tag: _Tag, hidden: int, parts: list[str]) -> tuple[int, int]:
+    """Return the hidden depth after ``tag`` and where the scan goes on."""
+    if tag.name not in _HIDDEN:
+        if tag.name in _BLOCKS:
+            parts.append("\n\n" if tag.self_closing else "\n")
+        return hidden, tag.after
+    if tag.closing:
+        return max(0, hidden - 1), tag.after
+    if tag.self_closing:
+        return hidden, tag.after
+    raw = _RAW_TEXT.get(tag.name)
+    raw_end = raw.search(html, tag.after) if raw is not None else None
+    if raw is not None and raw_end is None:
+        return hidden + 1, len(html)
+    return hidden + 1, tag.after if raw_end is None else raw_end.start()
+
+
+def _after_other_markup(html: str, lt: int) -> int:
+    """Where a comment, declaration or processing instruction at ``lt`` ends."""
+    if html.startswith("<!--", lt):
+        end = html.find("-->", lt + 4)
+        return len(html) if end == -1 else end + 3
+    end = html.find(">", lt)
+    return len(html) if end == -1 else end + 1
 
 
 def is_text(content_type: str) -> bool:
@@ -153,13 +223,15 @@ def fetch_tool(
             try:
                 async with asyncio.timeout(timeout_s):
                     body, response = await _read(client, address, resolve)
+                    # Reducing 2 MB of HTML is CPU work: off the loop, and
+                    # inside the same time limit as the fetch.
+                    return await asyncio.to_thread(_describe, response, body)
             except TimeoutError as error:
                 message = f"no complete answer within {timeout_s:g} s"
                 raise ToolError(message) from error
             except httpx.HTTPError as error:
                 message = f"could not fetch {address}: {type(error).__name__}: {error}"
                 raise ToolError(message) from error
-        return _describe(response, body)
 
     return FunctionTool.of(fetch_url, reach=Reach.OUTSIDE, effect=Effect.READ)
 

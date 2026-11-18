@@ -1,8 +1,14 @@
 import asyncio
 import json
+import time
+from html import escape
+from html.parser import HTMLParser
+from typing import override
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from synthia import __version__
 from synthia.agent.tools import Effect, Reach, ToolError
@@ -17,6 +23,9 @@ from synthia.tools.web import (
     visible_text,
 )
 
+BROKEN_PAGE_SECONDS = 5.0
+SLOW_REDUCTION_SECONDS = 2.0
+MIN_TICKS = 5
 PAGE = (
     "<html><head><title>Kettles</title><style>p {color: red}</style></head>"
     "<body><h1>Best   kettle</h1><script>alert('x')</script>"
@@ -58,6 +67,159 @@ def test_visible_text_keeps_what_a_reader_sees() -> None:
         visible_text(PAGE)
         == "Kettles\nBest kettle\nBoils in 90 s & stays quiet.\none\ntwo"
     )
+
+
+class _ReferenceText(HTMLParser):
+    """The standard library's reading of the same rules, as the oracle."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.hidden = 0
+        self.parts: list[str] = []
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in HIDDEN:
+            self.hidden += 1
+        elif tag in BLOCKS:
+            self.parts.append("\n")
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        if tag in HIDDEN:
+            self.hidden = max(0, self.hidden - 1)
+        elif tag in BLOCKS:
+            self.parts.append("\n")
+
+    @override
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def reference_text(page: str) -> str:
+    parser = _ReferenceText()
+    parser.feed(page)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+HIDDEN = frozenset({"script", "style", "noscript", "template", "svg"})
+BLOCKS = frozenset({"p", "div", "br", "li", "title", "h1", "pre"})
+ELEMENTS = ("p", "div", "span", "b", "li", "title", "h1", "svg", "noscript")
+words = st.text(alphabet="ab \n&<>\"'", max_size=8).map(escape)
+attributes = st.lists(
+    st.tuples(
+        st.sampled_from(("id", "class", "data-x")),
+        st.text(alphabet="x >'\"/", max_size=5).map(escape),
+    ),
+    max_size=2,
+).map(lambda pairs: "".join(f' {name}="{value}"' for name, value in pairs))
+raw_text = st.text(alphabet="ab >&;{}()'\"", max_size=10)
+leaves = st.one_of(
+    words,
+    st.just("<br>"),
+    st.just("<br/>"),
+    st.just("<svg/>"),
+    st.text(alphabet="ab ", max_size=5).map(lambda note: f"<!--{note}-->"),
+    st.tuples(st.sampled_from(("script", "style")), attributes, raw_text).map(
+        lambda parts: f"<{parts[0]}{parts[1]}>{parts[2]}</{parts[0]}>"
+    ),
+)
+pages = st.recursive(
+    leaves,
+    lambda inner: st.tuples(
+        st.sampled_from(ELEMENTS), attributes, st.lists(inner, max_size=3)
+    ).map(lambda parts: f"<{parts[0]}{parts[1]}>{''.join(parts[2])}</{parts[0]}>"),
+    max_leaves=12,
+)
+
+
+@given(st.lists(pages, max_size=4).map("".join))
+def test_well_formed_html_reads_as_the_standard_parser_reads_it(page: str) -> None:
+    assert visible_text(page) == reference_text(page)
+
+
+@pytest.mark.parametrize(
+    "unit", ["<a b=", '<a b="', "<!--", "<", "</", "<![", "<a ", "<script>"]
+)
+def test_broken_markup_takes_time_in_proportion_to_its_length(unit: str) -> None:
+    # The standard parser took 14.6 s on 8,000 characters of "<a b=".
+    page = unit * (200_000 // len(unit))
+    started = time.perf_counter()
+
+    visible_text(page)
+
+    assert time.perf_counter() - started < BROKEN_PAGE_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("page", "seen"),
+    [
+        ('<p title="1 > 0">x</p>', "x"),
+        ("<p title='a>b'>x</p>", "x"),
+        ('<script>if (a<b) s = "<p>hi</p>"</script>ok', "ok"),
+        ("<style>p > a {}</style>ok", "ok"),
+        ("<!-- a > b -->ok", "ok"),
+        ("<img alt=it's><p>Visible</p><p>more</p>", "Visible\nmore"),
+        ("<input value=5'11\">ok</p><p>two</p>", "ok\ntwo"),
+        ("<img alt=it's><script>a=1'>HIDDEN</script><p>end</p>", "end"),
+    ],
+)
+def test_markup_characters_inside_values_scripts_and_comments_are_not_tags(
+    page: str, seen: str
+) -> None:
+    assert visible_text(page) == seen == reference_text(page)
+
+
+def test_a_value_never_closed_ends_at_the_tag_end() -> None:
+    assert visible_text('<p class="open>rest</p><p>more</p>') == "rest\nmore"
+
+
+def test_a_look_alike_letter_does_not_end_a_script() -> None:
+    long_s = chr(0x017F)
+    page = f"<script>a</{long_s}cript></svg>hidden</script>tail"
+
+    assert visible_text(page) == "tail"
+
+
+def test_a_numeric_reference_too_long_to_read_is_kept_as_written() -> None:
+    reference = "&#" + "1" * 5000 + ";"
+
+    assert visible_text(f"<p>a{reference}b</p>") == f"a{reference}b"
+
+
+def test_a_cdata_section_is_skipped_not_an_error() -> None:
+    assert visible_text("<p>a<![CDATA[x]]>b</p>") == "ab"
+
+
+async def test_reducing_a_page_neither_blocks_the_loop_nor_outlives_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def slow(page: str) -> str:
+        time.sleep(SLOW_REDUCTION_SECONDS)
+        return page
+
+    monkeypatch.setattr("synthia.tools.web.visible_text", slow)
+
+    def page(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=PAGE, headers={"content-type": "text/html"})
+
+    ticks = 0
+
+    async def tick() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    ticker = asyncio.create_task(tick())
+    with pytest.raises(ToolError, match="no complete answer"):
+        await fetched(page, timeout_s=SLOW_REDUCTION_SECONDS / 2)
+    ticker.cancel()
+
+    assert ticks >= MIN_TICKS
 
 
 @pytest.mark.parametrize(
