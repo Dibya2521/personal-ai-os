@@ -12,6 +12,7 @@ of them.
 
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import sys
@@ -25,7 +26,7 @@ from pydantic import SecretStr
 from synthia.kernel.config import LogFormat, Settings
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator, Iterable, Iterator
     from pathlib import Path
 
 REDACTED = "**********"
@@ -54,6 +55,56 @@ def correlation(correlation_id: str) -> Generator[None]:
         _correlation_id.reset(token)
 
 
+def maskable(secret: str) -> bool:
+    """Whether ``mask_secrets`` masks ``secret``.
+
+    A value that is part of the mask itself, the empty string included, is not:
+    the mask already shows it, and masking it could never finish.
+    """
+    return secret not in REDACTED
+
+
+def mask_secrets(text: str, secrets: Iterable[str]) -> str:
+    """Return ``text`` with every occurrence of every secret replaced by ``REDACTED``.
+
+    Overlapping and touching occurrences become one masked span: replacing one
+    occurrence at a time leaves the tail of an overlapping one ("abab" in
+    "ababab" leaves "ab"). Values ``maskable`` refuses are skipped.
+    """
+    kept = [secret for secret in secrets if maskable(secret)]
+    # The mask next to leftover text can rebuild a secret ("xx*" with secret
+    # "x*"), so masking repeats. REDACTED is one repeated character, so a kept
+    # secret no longer than it holds another character and each pass masks a
+    # character of the original text; a longer one shortens the text.
+    while spans := _merged(heapq.merge(*(_occurrences(text, s) for s in kept))):
+        gaps: list[str] = []
+        kept_from = 0
+        for start, stop in spans:
+            gaps.append(text[kept_from:start])
+            kept_from = stop
+        gaps.append(text[kept_from:])
+        text = REDACTED.join(gaps)
+    return text
+
+
+def _occurrences(text: str, secret: str) -> Iterator[tuple[int, int]]:
+    start = text.find(secret)
+    while start != -1:
+        yield start, start + len(secret)
+        start = text.find(secret, start + 1)
+
+
+def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Join sorted spans that overlap or touch."""
+    merged: list[tuple[int, int]] = []
+    for start, stop in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
+        else:
+            merged.append((start, stop))
+    return merged
+
+
 class Redactor:
     """Replace every registered secret value in a text with a fixed mask."""
 
@@ -62,23 +113,12 @@ class Redactor:
         self.add(secrets)
 
     def add(self, secrets: Iterable[str]) -> None:
-        """Register more secret values.
-
-        A value that is part of the mask itself, the empty string included, is
-        ignored: the mask already shows it, and masking it could never finish.
-        """
-        self._secrets.update(secret for secret in secrets if secret not in REDACTED)
+        """Register more secret values, skipping those ``maskable`` refuses."""
+        self._secrets.update(secret for secret in secrets if maskable(secret))
 
     def redact(self, text: str) -> str:
         """Return ``text`` with every registered secret masked."""
-        # Longest first, so a secret containing another is masked whole.
-        for secret in sorted(self._secrets, key=len, reverse=True):
-            # The mask next to leftover text can rebuild the secret ("xx*" with
-            # secret "x*"). Each pass removes a character the mask does not
-            # contain, so the loop ends.
-            while secret in text:
-                text = text.replace(secret, REDACTED)
-        return text
+        return mask_secrets(text, self._secrets)
 
 
 def _extra_fields(record: logging.LogRecord) -> dict[str, Any]:

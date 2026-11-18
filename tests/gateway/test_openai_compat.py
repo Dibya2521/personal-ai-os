@@ -510,6 +510,12 @@ async def test_a_provider_that_echoes_the_key_never_gets_it_into_the_error() -> 
     assert "Invalid API key" in str(caught.value)
 
 
+def test_a_key_that_overlaps_itself_in_an_echo_leaves_no_part_of_it() -> None:
+    key = SecretStr("k1k1")  # pragma: allowlist secret
+
+    assert str(scrub(ProviderError("saw k1k1k1."), key)) == "saw **********."
+
+
 async def test_a_mid_stream_error_that_echoes_the_key_never_gets_it_out() -> None:
     body = sse(delta(content="Hi"), {"error": {"message": f"upstream saw {KEY}"}})
 

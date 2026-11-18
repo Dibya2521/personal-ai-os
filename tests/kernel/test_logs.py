@@ -22,6 +22,7 @@ from synthia.kernel.logs import (
     correlation,
     current_correlation_id,
     logging_to,
+    mask_secrets,
     secret_values,
 )
 
@@ -217,6 +218,44 @@ def test_a_secret_containing_another_is_masked_whole() -> None:
     redactor = Redactor(["abc", "xxabcxx"])
 
     assert redactor.redact("see xxabcxx and abc") == f"see {REDACTED} and {REDACTED}"
+
+
+def test_overlapping_occurrences_of_a_secret_are_masked_as_one() -> None:
+    assert Redactor(["abab"]).redact("xababab y") == f"x{REDACTED} y"
+
+
+def test_the_mask_is_one_repeated_character() -> None:
+    # mask_secrets ends only because a run of masks spells nothing but runs of
+    # one character, which maskable already refuses.
+    assert len(set(REDACTED)) == 1
+
+
+def test_secrets_that_overlap_each_other_are_masked_as_one() -> None:
+    assert mask_secrets("x-abcd-y", ["abc", "bcd"]) == f"x-{REDACTED}-y"
+
+
+def _covered_positions_masked(text: str, secret: str) -> str:
+    covered = {
+        position
+        for start in range(len(text) - len(secret) + 1)
+        if text.startswith(secret, start)
+        for position in range(start, start + len(secret))
+    }
+    out: list[str] = []
+    for position, char in enumerate(text):
+        if position not in covered:
+            out.append(char)
+        elif position - 1 not in covered:
+            out.append(REDACTED)
+    return "".join(out)
+
+
+@given(
+    st.text(alphabet=st.sampled_from("ab"), min_size=1, max_size=4),
+    st.text(alphabet=st.sampled_from("ab"), max_size=12),
+)
+def test_no_character_of_any_occurrence_survives(secret: str, text: str) -> None:
+    assert mask_secrets(text, [secret]) == _covered_positions_masked(text, secret)
 
 
 def test_values_inside_the_mask_are_ignored() -> None:

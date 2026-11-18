@@ -43,6 +43,7 @@ from synthia.gateway.types import (
     ToolCallDelta,
     Usage,
 )
+from synthia.kernel.logs import mask_secrets
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -62,7 +63,6 @@ IDENTITY = "identity"
 # Asked on every request so a body is never compressed; see _compressed.
 PLAIN_BODY: Final = MappingProxyType({"accept-encoding": IDENTITY})
 SCHEMA_NAME = "response"
-REDACTED = "**********"
 # Thinking models stream their working under one of these, depending on the server.
 REASONING_KEYS = ("reasoning_content", "reasoning")
 
@@ -434,9 +434,7 @@ def scrub(error: GatewayError, api_key: SecretStr | None) -> GatewayError:
     Some providers echo the key back. It is removed before the message is cut
     to ``MAX_ERROR_MESSAGE``, so a cut can never leave part of it behind.
     """
-    message = str(error)
-    secret = api_key.get_secret_value() if api_key is not None else ""
-    if secret:
-        message = message.replace(secret, REDACTED)
+    secrets = [api_key.get_secret_value()] if api_key is not None else []
+    message = mask_secrets(str(error), secrets)
     error.args = (message[:MAX_ERROR_MESSAGE],)
     return error

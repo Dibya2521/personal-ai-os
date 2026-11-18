@@ -53,6 +53,23 @@ async def test_a_recording_replays_with_no_network(tmp_path: Path) -> None:
     assert replay.unplayed == 0
 
 
+async def test_a_recorded_body_masks_an_overlapping_key_and_keeps_other_bytes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "echo.json"
+    key = "k1k1"  # pragma: allowlist secret
+    server = live_server("café k1k1k1.".encode())
+    recorder = CassetteTransport.recording(path, server, secrets=[key])
+    async with httpx.AsyncClient(transport=recorder) as client:
+        await client.post(URL, json={})
+
+    replay = CassetteTransport.replaying(path)
+    async with httpx.AsyncClient(transport=replay) as client:
+        response = await client.post(URL, json={})
+
+    assert response.content == "café **********.".encode()
+
+
 async def test_the_adapter_streams_the_same_answer_from_a_cassette(
     tmp_path: Path,
 ) -> None:

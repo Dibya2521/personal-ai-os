@@ -29,13 +29,14 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 
 from synthia.gateway.errors import GatewayError
+from synthia.kernel.logs import mask_secrets
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
 FORMAT_VERSION = 1
-REDACTED = "**********"
+BYTE_TEXT = "latin-1"
 SUMMARY_LENGTH = 120
 KEPT_RESPONSE_HEADERS = frozenset({"content-type", "retry-after"})
 _EVENT = b"data: "
@@ -154,7 +155,10 @@ class CassetteTransport(httpx.AsyncBaseTransport):
         self.path = path
         self.mode = mode
         self._inner = inner
-        self._secrets = sorted((s for s in secrets if s), key=len, reverse=True)
+        # A body is masked as latin-1 text, which maps each byte to one
+        # character and back, so each secret is held as its UTF-8 bytes read
+        # the same way.
+        self._secrets = tuple(s.encode().decode(BYTE_TEXT) for s in secrets)
         self._dropped = frozenset(dropped)
         self._recorded: list[JSON] = []
         self._queues: dict[_Key, deque[JSON]] = defaultdict(deque)
@@ -259,8 +263,7 @@ class CassetteTransport(httpx.AsyncBaseTransport):
         )
 
     def _scrub(self, body: bytes) -> bytes:
-        for secret in self._secrets:
-            body = body.replace(secret.encode(), REDACTED.encode())
+        body = mask_secrets(body.decode(BYTE_TEXT), self._secrets).encode(BYTE_TEXT)
         return self._drop(body) if self._dropped else body
 
     def _drop(self, body: bytes) -> bytes:
