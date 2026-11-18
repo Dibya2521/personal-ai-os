@@ -50,7 +50,7 @@ DEFAULT_TOKENS_PER_S: Final = 25.0
 _FLAGS: Final = re.IGNORECASE | re.MULTILINE
 _CODE: Final = re.compile(
     r"```|Traceback \(most recent call last\)"
-    r"|^\s*(?:def\s+\w+\s*\(|class\s+\w+\s*[:(]|import\s+[\w.]+\s*$"
+    r"|^[^\S\n]*(?:def\s+\w+\s*\(|class\s+\w+\s*[:(]|import\s+[\w.]+\s*$"
     r"|from\s+[\w.]+\s+import\s|function\s+\w+\s*\(|(?:const|let)\s+\w+\s*="
     r"|fn\s+\w+\s*\(|#include\s*<)"
     r"|[;{]\s*$",
@@ -73,7 +73,9 @@ _DEPTH: Final = re.compile(
 _ARITHMETIC: Final = re.compile(
     r"\d\s*[+*/^=\N{MULTIPLICATION SIGN}\N{DIVISION SIGN}]\s*\d"
 )
-_LIST_ITEM: Final = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+\S", re.MULTILINE)
+# Indentation is [^\S\n], whitespace short of a line break: with \s every line
+# start of a blank run rescanned the whole run, 1.9 s for 4,000 empty lines.
+_LIST_ITEM: Final = re.compile(r"^[^\S\n]*(?:\d+[.)]|[-*])\s+\S", re.MULTILINE)
 
 _SIGNS: Final = ((_CODE, 2), (_MATHS, 2), (_REASONING, 2), (_DEPTH, 3))
 

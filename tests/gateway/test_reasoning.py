@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -13,6 +15,7 @@ from synthia.gateway.reasoning import (
 from synthia.gateway.types import ChatRequest, Message, Reasoning
 
 OFF, LOW, MEDIUM, HIGH = Reasoning.OFF, Reasoning.LOW, Reasoning.MEDIUM, Reasoning.HIGH
+BLANK_RUN_SECONDS = 5.0
 
 LOG = "\n".join(
     f"2026-09-25 12:{m:02d}:00 INFO worker {m} finished batch in 3 s" for m in range(40)
@@ -133,6 +136,28 @@ def test_limit_sets_tokens_only_for_a_level_with_an_allowance() -> None:
 
     assert limit(high, 20.0).reasoning_tokens == 1200
     assert limit(off, 20.0) is off
+
+
+@pytest.mark.parametrize("blank", ["\n", " \n", "\t\n "])
+def test_a_long_run_of_blank_lines_is_read_in_proportion_to_its_length(
+    blank: str,
+) -> None:
+    # Every chat turn is read on the daemon's loop: 4,000 newlines took 1.9 s
+    # when the line-start patterns let indentation run across line breaks.
+    # The question mark makes the list-item pattern run too.
+    text = blank * (20_000 // len(blank)) + "hello?"
+    started = time.perf_counter()
+
+    asked(text)
+
+    assert time.perf_counter() - started < BLANK_RUN_SECONDS
+
+
+@pytest.mark.parametrize(
+    "text", ["intro\n    def f(a):\n        pass", "intro\n  1. a?\n  2. b?\n  3. c?"]
+)
+def test_indented_code_and_lists_still_count(text: str) -> None:
+    assert asked(text) is not OFF
 
 
 @given(st.text())
