@@ -118,6 +118,68 @@ async def test_a_junction_out_of_the_folder_is_refused(
     )
 
 
+NETWORK_SPELLINGS = (
+    "\\\\127.0.0.1\\share\\x.txt",
+    "//127.0.0.1/share/x.txt",
+    "\\\\?\\UNC\\127.0.0.1\\share\\x.txt",
+    "\\\\.\\pipe\\x",
+)
+
+
+def never_opened(_: Path, *, strict: bool = False) -> Path:
+    message = f"the path was opened ({strict=})"
+    raise AssertionError(message)
+
+
+def as_spelled(path: Path, *, strict: bool = False) -> Path:
+    assert not strict
+    return path
+
+
+@pytest.mark.skipif(not WINDOWS, reason="UNC and device paths are Windows paths")
+@pytest.mark.parametrize("path", NETWORK_SPELLINGS)
+async def test_a_network_path_is_refused_before_it_is_opened(
+    tree: Path, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, listing = tools(tree / "allowed")
+    monkeypatch.setattr(Path, "resolve", never_opened)
+
+    assert await refused(read, args(path=path)) == (
+        f"{path} is outside the allowed folders"
+    )
+    assert await refused(listing, args(directory=path)) == (
+        f"{path} is outside the allowed folders"
+    )
+
+
+@pytest.mark.skipif(not WINDOWS, reason="UNC paths are Windows paths")
+def test_a_path_on_an_allowed_share_is_not_refused_for_its_drive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    share = Path("\\\\127.0.0.1\\share")
+    monkeypatch.setattr(Path, "resolve", as_spelled)
+
+    assert AllowedRoots((share,)).resolve("\\\\127.0.0.1\\SHARE\\x.txt") == (
+        share / "x.txt"
+    )
+
+
+@pytest.mark.skipif(not WINDOWS, reason="UNC paths are Windows paths")
+@pytest.mark.parametrize(
+    # Long s, Kelvin sign and the fi ligature: each casefolds to plain ASCII.
+    ("look_alike", "plain"),
+    [(0x017F, "s"), (0x212A, "k"), (0xFB01, "fi")],
+)
+def test_a_host_that_only_looks_like_the_allowed_share_is_refused(
+    look_alike: int, plain: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    roots = AllowedRoots((Path(f"\\\\{plain}erver\\docs"),))
+    monkeypatch.setattr(Path, "resolve", never_opened)
+
+    with pytest.raises(ToolError, match="outside the allowed folders"):
+        roots.resolve(f"\\\\{chr(look_alike)}erver\\docs\\x.txt")
+
+
 @pytest.mark.skipif(not WINDOWS, reason="Windows paths ignore case")
 async def test_a_root_spelled_in_another_case_still_matches(tree: Path) -> None:
     read, _ = tools(Path(str(tree / "allowed").upper()))

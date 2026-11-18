@@ -24,6 +24,13 @@ MAX_READ_CHARS: Final = 20_000
 SNIFF_BYTES: Final = 8192
 DEFAULT_LIST_LIMIT: Final = 50
 MAX_LIST_LIMIT: Final = 500
+UNC_PREFIX: Final = "\\\\"
+
+
+def _same_drive(path: Path, root: Path) -> bool:
+    # ASCII only: casefold() turns look-alikes into plain letters (long s
+    # U+017F -> "s"), so a host that only looks like an allowed one would pass.
+    return path.drive.isascii() and path.drive.lower() == root.drive.lower()
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +60,17 @@ class AllowedRoots:
             )
             raise ToolError(message)
         given = Path(path).expanduser()
-        real = (given if given.is_absolute() else self.roots[0] / given).resolve()
+        named = given if given.is_absolute() else self.roots[0] / given
+        # Resolving opens the path, and on Windows opening \\host\share (or a
+        # \\?\ or \\.\ device path) connects and signs in to that host first,
+        # sending the user's credentials. Such a drive is refused on its
+        # spelling alone unless an allowed folder is on it.
+        if named.drive.startswith(UNC_PREFIX) and not any(
+            _same_drive(named, root) for root in self.roots
+        ):
+            message = f"{path} is outside the allowed folders"
+            raise ToolError(message)
+        real = named.resolve()
         if not any(real.is_relative_to(root) for root in self.roots):
             message = f"{path} is outside the allowed folders"
             raise ToolError(message)
