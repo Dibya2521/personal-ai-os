@@ -3,6 +3,7 @@ import os
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -23,6 +24,7 @@ from tests.timing import HANG_TIMEOUT_S
 
 CHUNKING = Chunking(40)
 HELD_BACK = "held back: looks like it holds a secret"
+LONG_LINE_SECONDS = 3.0
 TREE = {
     "a.md": "# Alpha\n\nfirst note\n",
     "pkg/b.py": "def b():\n    return 1\n",
@@ -539,6 +541,37 @@ async def test_a_file_that_looks_like_it_holds_a_secret_is_held_back(
     }
     assert indexed(db)["old_passwords.md"] == ("", ("nothing here",))
     assert indexed(db)["code.py"] == ("", ("token = get_token()\npassword: str",))
+
+
+PLANTED = "Zq81" * 5
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (
+            "hex.json",
+            f'{{"v": "{"abcdef0123456789" * 9_000}"}}\npassword={PLANTED}\n',
+        ),
+        ("tokens.md", f"{'token' * 9_000}\nGITHUB_TOKEN={PLANTED}\n"),
+        ("chain.md", f"{'token:' * 18_000}(\ntoken:token:'{PLANTED}'\n"),
+        ("scheme.md", f"{'a1+.-' * 40_000} at 1http://admin:{PLANTED}@db\n"),
+    ],
+    ids=["hex run", "repeated name", "assignment chain", "scheme run"],
+)
+async def test_a_long_line_is_scanned_for_secrets_in_proportion_to_its_length(
+    store: KnowledgeStore, tmp_path: Path, name: str, text: str
+) -> None:
+    # The scan runs on the reader thread and held the GIL for a whole line:
+    # each pattern rescanned a long run from every position inside it.
+    root = planted(tmp_path / "notes", {name: text})
+    await added(store, root)
+    started = time.perf_counter()
+
+    report = await indexer(store).run()
+
+    assert time.perf_counter() - started < LONG_LINE_SECONDS
+    assert of(report) == IndexReport(held_back=1)
 
 
 class FailsOnce(KnowledgeStore):

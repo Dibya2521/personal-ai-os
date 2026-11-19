@@ -1,3 +1,4 @@
+import time
 from pathlib import PurePosixPath
 
 import pytest
@@ -7,6 +8,7 @@ from synthia.knowledge.model import Link, LinkKind
 from synthia.knowledge.text import Block, FoundLink, Outline, Text
 
 NOTE = PurePosixPath("notes/a.md")
+LONG_LINE_SECONDS = 1.0
 
 
 def read(*lines: str, path: PurePosixPath = NOTE) -> Outline:
@@ -94,6 +96,14 @@ def test_frontmatter_gives_the_title_and_related_links() -> None:
     )
 
 
+def test_a_frontmatter_key_and_value_are_read_without_their_blanks() -> None:
+    outline = read("---", "Title \t:\t 'Spaced' \t", "Related :  [[A]]", "---")
+
+    assert outline.title == "Spaced"
+    assert outline.links == (FoundLink(Link(LinkKind.RELATED, "A", "a"), None, 3),)
+    assert read("---", "title:Glued", "---").title == "a"
+
+
 def test_frontmatter_never_closed_is_text() -> None:
     outline = read("---", "title: X", "# H", "x")
 
@@ -172,8 +182,21 @@ def test_trails_hold_the_enclosing_headings() -> None:
         ("## Second level", "a"),
         ("#tag", "a"),
         ("####### seven", "a"),
+        ("#\tTabbed \t#\t", "Tabbed"),
+        ("# Only #", "Only"),
+        ("# ###", "###"),
     ],
-    ids=["closing marks", "hash in text", "indented", "h2", "tag", "too deep"],
+    ids=[
+        "closing marks",
+        "hash in text",
+        "indented",
+        "h2",
+        "tag",
+        "too deep",
+        "tabs",
+        "one closing mark",
+        "only marks",
+    ],
 )
 def test_the_title_is_an_h1_text_or_the_stem(line: str, title: str) -> None:
     assert read(line).title == title
@@ -260,3 +283,47 @@ def test_links_in_fences_and_inline_code_are_ignored() -> None:
     assert links(
         "`[[a]]` ``[[b]] ` [[c]]`` [[d]]", "```", "[[e]] [f](f.md)", "```", "[[g]]"
     ) == [wiki("d", "d"), wiki("g", "g")]
+
+
+def test_a_bracket_inside_a_link_or_an_alias_keeps_the_link() -> None:
+    assert links("[[a|see [x]]] [[b|c [[d]] [ [e](e.md) `` [[f]]") == [
+        wiki("a", "a"),
+        wiki("d", "d"),
+        Link(LinkKind.MARKDOWN, "e.md", "notes/e.md"),
+        wiki("f", "f"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("[" * 9_000,),
+        ("[a" * 20_000,),
+        ("[[a|" * 12_000,),
+        ("[a](<" * 24_000,),
+        ("# a" + " " * 18_000 + "b",),
+        ("---", "k: a" + " " * 22_000 + "b", "---"),
+        ("---", "k: v", "a" + " " * 56_000 + "b", "---"),
+        ("".join("`" * run + "a" for run in range(1, 900)),),
+    ],
+    ids=[
+        "open brackets",
+        "unclosed link texts",
+        "wikilink aliases",
+        "angle targets",
+        "heading",
+        "frontmatter value",
+        "frontmatter key",
+        "backtick runs",
+    ],
+)
+def test_a_long_line_is_read_in_proportion_to_its_length(
+    lines: tuple[str, ...],
+) -> None:
+    # Notes are read on the indexer's one reader thread, and a quadratic scan
+    # of one line held the GIL: a 4,000-byte line froze the event loop 13.2 s.
+    started = time.perf_counter()
+
+    read(*lines)
+
+    assert time.perf_counter() - started < LONG_LINE_SECONDS

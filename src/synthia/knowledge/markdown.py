@@ -29,21 +29,22 @@ if TYPE_CHECKING:
 
     from synthia.knowledge.text import Text
 
+# Every scan stops where another match could start (a "[", "[[" or "<"), so a
+# line costs time in proportion to its length, never to its square.
 LINK: Final = re.compile(
-    r"(?P<wiki>(?P<embed>!)?\[\[(?P<target>[^\]|#\n]+)(?:#(?P<anchor>[^\]|\n]+))?"
-    r"(?:\|[^\]\n]*)?\]\])"
-    r"|(?P<image>!)?\[[^\]\n]*\]\((?P<href><[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)"
-    r"""(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)"""
+    r"(?P<wiki>(?P<embed>!)?\[\[(?P<target>[^\[\]|#\n]+)(?:#(?P<anchor>[^\[\]|\n]+))?"
+    r"(?:\|(?:[^\[\]\n]|\[(?!\[))*+)?\]\])"
+    r"|(?P<image>!)?\[[^\[\]\n]*\]\((?P<href><[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))++)"
+    r"""(?:[ \t]++(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*+\)"""
 )
-CODE_SPAN: Final = re.compile(r"(?<!`)(?P<ticks>`+)(?!`).+?(?<!`)(?P=ticks)(?!`)")
-HEADING: Final = re.compile(
-    r"^ {0,3}(?P<marks>#{1,6})(?:[ \t]+(?P<text>.*?))?(?:[ \t]+#+)?[ \t]*$"
-)
+BACKTICKS: Final = re.compile(r"`+")
+HEADING: Final = re.compile(r"^ {0,3}(?P<marks>#{1,6})(?:[ \t](?P<rest>.*))?$")
 FENCE_OPEN: Final = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
 FENCE_CLOSE: Final = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})[ \t]*$")
 FRONTMATTER_KEY: Final = re.compile(
-    r"^(?P<key>[A-Za-z_][\w .-]*?)[ \t]*:(?:[ \t]+(?P<value>.*?))?[ \t]*$"
+    r"^(?P<key>[A-Za-z_][\w .-]*+)[ \t]*+:(?:[ \t](?P<value>.*))?$"
 )
+BLANKS: Final = " \t"
 FRONTMATTER_FENCE: Final = "---"
 FRONTMATTER_CLOSERS: Final = frozenset((FRONTMATTER_FENCE, "..."))
 SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -88,9 +89,10 @@ class _Walk:
             return
         key = FRONTMATTER_KEY.match(line)
         if key is not None:
-            self.key = key["key"].casefold()
-            if self.key == "title" and key["value"]:
-                self.title = _unquoted(key["value"])
+            self.key = key["key"].rstrip(BLANKS).casefold()
+            value = (key["value"] or "").strip(BLANKS)
+            if self.key == "title" and value:
+                self.title = _unquoted(value)
         related = self.key in RELATED_KEYS
         self._links(number, line, LinkKind.RELATED if related else LinkKind.WIKILINK)
 
@@ -113,8 +115,8 @@ class _Walk:
             return
         heading = HEADING.match(line)
         if heading is not None:
-            self._heading(number, len(heading["marks"]), heading["text"] or "")
-        self._links(number, CODE_SPAN.sub(" ", line), LinkKind.WIKILINK)
+            self._heading(number, len(heading["marks"]), _heading_text(heading["rest"]))
+        self._links(number, _without_code_spans(line), LinkKind.WIKILINK)
 
     def _heading(self, number: int, level: int, text: str) -> None:
         while self.open_headings and self.open_headings[-1][0] >= level:
@@ -135,6 +137,44 @@ class _Walk:
                 link = markdown_link(match["href"], self.path)
             if link is not None:
                 self.links.append(FoundLink(link, None, number))
+
+
+def _heading_text(rest: str | None) -> str:
+    """Return ``rest`` trimmed, less a closing ``#`` run that a blank sets off."""
+    text = (rest or "").strip(BLANKS)
+    unclosed = text.rstrip("#")
+    if unclosed != text and unclosed.endswith(tuple(BLANKS)):
+        return unclosed.rstrip(BLANKS)
+    return text
+
+
+def _without_code_spans(line: str) -> str:
+    """Return ``line`` with each code span replaced by one space.
+
+    A backtick run opens a span that the next run of the same length closes;
+    a run with nothing to close it is text. Each run's partner is found in one
+    pass from the right, so the cost grows with the line, not its square.
+    """
+    runs = [match.span() for match in BACKTICKS.finditer(line)]
+    partners: list[int | None] = [None] * len(runs)
+    next_of_length: dict[int, int] = {}
+    for index in reversed(range(len(runs))):
+        start, end = runs[index]
+        partners[index] = next_of_length.get(end - start)
+        next_of_length[end - start] = index
+    pieces: list[str] = []
+    kept = 0
+    index = 0
+    while index < len(runs):
+        partner = partners[index]
+        if partner is None:
+            index += 1
+            continue
+        pieces.extend((line[kept : runs[index][0]], " "))
+        kept = runs[partner][1]
+        index = partner + 1
+    pieces.append(line[kept:])
+    return "".join(pieces)
 
 
 def _unquoted(value: str) -> str:

@@ -43,7 +43,14 @@ from synthia.knowledge.store import Reading
 from synthia.knowledge.text import UnreadableError, format_of
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+    from collections.abc import (
+        Awaitable,
+        Callable,
+        Coroutine,
+        Iterable,
+        Iterator,
+        Sequence,
+    )
 
     import numpy as np
     from numpy.typing import NDArray
@@ -78,16 +85,24 @@ _KNOWN_FORMATS: Final = re.compile(
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\bgh[pousr]_[A-Za-z0-9]{36,}"
     r"|\bsk-[A-Za-z0-9_-]{20,}"
-    r"|[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"
+    r"|(?<![a-z0-9+.-])[0-9+.-]*+[a-z][a-z0-9+.-]*+://[^\s/:@]++:[^\s/@]++@"
 )
-_ASSIGNED: Final = re.compile(
+# A scheme or a name is read once from where its run starts, so a long run of
+# such characters is not rescanned from every position inside it.
+_SECRET_NAME: Final = re.compile(
     r"""(?ix)
-    (?:api_?key|secret|token|passw(?:or)?d)[\w-]*["']?[ \t]*[:=][ \t]*
-    (?: "(?P<double>[^"\s]{16,})"
-      | '(?P<single>[^'\s]{16,})'
-      | (?P<bare>[^\s"'=<>()\[\]{},;\#]{16,})(?=[\s,;\#]|$) )
+    (?<![\w-])(?>[\w-]*?(?:api_?key|secret|token|passw(?:or)?d))[\w-]*+
+    ["']?[ \t]*+[:=][ \t]*+
     """
 )
+_SECRET_VALUE: Final = re.compile(
+    r"""(?x)
+      "(?P<double>[^"\s]{16,}+)"
+    | '(?P<single>[^'\s]{16,}+)'
+    | (?P<bare>[^\s"'=<>()\[\]{},;\#]{16,}+)(?=[\s,;\#]|$)
+    """
+)
+_BARE_RUN: Final = re.compile(r"""[^\s"'=<>()\[\]{},;\#]++""")
 _PLACEHOLDER_STARTS: Final = ("<", "${", "{{", "%(")
 
 # Readers wrap ast.parse in warnings.catch_warnings, which swaps process-wide
@@ -162,7 +177,7 @@ def _holds_secret(text: Text) -> bool:
 
     Caught: a private key block; an AWS access key id, a GitHub token, an
     ``sk-`` key; a URL with a password in it; and ``api_key``, ``secret``,
-    ``token`` or ``password`` (and names starting so) set by ``=`` or ``:``
+    ``token`` or ``password`` (and names holding one) set by ``=`` or ``:``
     to 16 or more characters that are not a placeholder, quoted, or unquoted
     mixing letters and digits. It knows names and these formats, not every
     secret: a bare JWT or a key under another name is missed. It errs on
@@ -171,10 +186,33 @@ def _holds_secret(text: Text) -> bool:
     """
     return any(
         _KNOWN_FORMATS.search(line) is not None
-        or any(_secret_value(m) for m in _ASSIGNED.finditer(line))
+        or any(_secret_value(m) for m in _assigned_values(line))
         for page in text.pages
         for line in page
     )
+
+
+def _assigned_values(line: str) -> Iterator[re.Match[str]]:
+    """Yield the value set to each secret name in ``line``, left to right.
+
+    A bare value that fails ends at a character its lookahead refuses, and so
+    does every value starting inside the same run, since the run holds no
+    quote or blank: names whose value starts there are skipped, so a chain
+    such as ``token:token:...`` is read once, not once per name.
+    """
+    position = 0
+    refused_until = -1
+    while (name := _SECRET_NAME.search(line, position)) is not None:
+        start = name.end()
+        position = name.start() + 1
+        if start < refused_until:
+            continue
+        value = _SECRET_VALUE.match(line, start)
+        if value is not None:
+            yield value
+            position = value.end()
+        elif (run := _BARE_RUN.match(line, start)) is not None:
+            refused_until = run.end()
 
 
 @dataclass(frozen=True, slots=True)
