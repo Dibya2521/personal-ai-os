@@ -35,7 +35,7 @@ from synthia.gateway.openai_compat import (
     error_for,
     expect_event_stream,
     optional_text,
-    read_error_body,
+    read_body_start,
     scrub,
     whole_number,
 )
@@ -572,7 +572,7 @@ class AnthropicModel:
             ) as response:
                 _refuse_redirect(response)
                 if response.status_code >= httpx.codes.BAD_REQUEST:
-                    body = await read_error_body(response)
+                    body = await read_body_start(response)
                     raise error_for(response.status_code, body, response.headers)
                 expect_event_stream(response)
                 async with aclosing(_chunks(response)) as chunks:

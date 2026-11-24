@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from synthia.gateway.errors import (
     GatewayError,
     ProviderError,
 )
+from synthia.gateway.openai_compat import MAX_ERROR_BODY_BYTES
 from synthia.gateway.protocol import collect
 from synthia.gateway.types import (
     ChatChunk,
@@ -29,6 +30,7 @@ from synthia.gateway.usage import (
     free_requests_today,
 )
 from synthia.kernel.bus import Event
+from tests.endless_stream import PIECE
 
 KEY = "sk-or-v1-usage-test-key-000"  # pragma: allowlist secret
 BASE = "https://openrouter.ai/api/v1"
@@ -193,13 +195,70 @@ async def test_the_providers_count_is_read_from_the_key_endpoint() -> None:
         {"data": {}},
         {"data": {"is_free_tier": True}},
         {"data": {"is_free_tier": True, "free_model_daily_requests": {"used": "many"}}},
+        {"data": {"is_free_tier": True, "free_model_daily_requests": [1]}},
         [],
+        {
+            "data": {
+                "is_free_tier": True,
+                "free_model_daily_requests": {
+                    "used": 10**40,
+                    "limit": 50,
+                    "remaining": 47,
+                },
+            }
+        },
+        {
+            "padding": "x" * 128 * 1024,
+            "data": {
+                "is_free_tier": True,
+                "free_model_daily_requests": {"used": 3, "limit": 50, "remaining": 47},
+            },
+        },
+    ],
+    ids=[
+        "empty",
+        "no-tier",
+        "no-count",
+        "count-text",
+        "count-list",
+        "list",
+        "too-large",
+        "huge",
     ],
 )
 async def test_an_unknown_shape_is_a_provider_error(body: object) -> None:
     async with httpx.AsyncClient(transport=key_endpoint(body=body)) as client:
         with pytest.raises(ProviderError, match="unknown shape"):
             await free_requests_today(client, SecretStr(KEY), BASE)
+
+
+class _Pieces(httpx.AsyncByteStream):
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.read = 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for _ in range(self.count):
+            self.read += 1
+            yield b"x" * PIECE
+
+
+async def test_a_deeply_nested_answer_is_an_unknown_shape() -> None:
+    nested = b"[" * 60_000 + b"]" * 60_000
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=nested))
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(ProviderError, match="unknown shape"):
+            await free_requests_today(client, SecretStr(KEY), BASE)
+
+
+async def test_a_long_answer_from_the_key_endpoint_is_read_only_to_its_cap() -> None:
+    body = _Pieces(100)
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, stream=body))
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(ProviderError, match="unknown shape"):
+            await free_requests_today(client, SecretStr(KEY), BASE)
+
+    assert body.read <= MAX_ERROR_BODY_BYTES // PIECE + 1
 
 
 async def test_a_refusal_is_typed_and_never_carries_the_key() -> None:

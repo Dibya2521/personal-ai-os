@@ -388,7 +388,7 @@ class OpenAICompatibleModel:
                 "POST", self._url, json=payload, headers=headers, timeout=self._timeout
             ) as response:
                 if response.status_code >= httpx.codes.BAD_REQUEST:
-                    body = await read_error_body(response)
+                    body = await read_body_start(response)
                     raise error_for(response.status_code, body, response.headers)
                 expect_event_stream(response)
                 async with aclosing(self._chunks(response)) as chunks:
@@ -424,8 +424,8 @@ class OpenAICompatibleModel:
             raise IncompleteResponseError(message)
 
 
-async def read_error_body(response: httpx.Response) -> bytes:
-    """Return at most ``MAX_ERROR_BODY_BYTES`` from the start of an error body.
+async def read_body_start(response: httpx.Response) -> bytes:
+    """Return at most ``MAX_ERROR_BODY_BYTES`` from the start of a body.
 
     A compressed body is not read at all, so the error keeps only its status.
     """

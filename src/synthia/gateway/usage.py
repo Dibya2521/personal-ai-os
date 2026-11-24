@@ -13,6 +13,7 @@ a difference means requests were made that this machine did not meter.
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 from contextlib import aclosing
@@ -25,9 +26,16 @@ import httpx
 from synthia.gateway.errors import (
     ConnectionFailedError,
     IncompleteResponseError,
+    MalformedStreamError,
     ProviderError,
 )
-from synthia.gateway.openai_compat import error_for, scrub
+from synthia.gateway.openai_compat import (
+    PLAIN_BODY,
+    error_for,
+    read_body_start,
+    scrub,
+    whole_number,
+)
 from synthia.gateway.protocol import join
 from synthia.kernel.bus import Event
 
@@ -243,26 +251,32 @@ async def free_requests_today(
         GatewayError: If the provider refused, or answered in an unknown shape.
     """
     url = base_url.rstrip("/") + "/key"
+    headers = {"Authorization": f"Bearer {api_key.get_secret_value()}", **PLAIN_BODY}
     try:
-        response = await client.get(
-            url, headers={"Authorization": f"Bearer {api_key.get_secret_value()}"}
-        )
+        async with client.stream("GET", url, headers=headers) as response:
+            body = await read_body_start(response)
     except httpx.TransportError as error:
         message = f"no response from {url}: {type(error).__name__}"
         raise ConnectionFailedError(message) from error
     if response.is_error:
-        error = error_for(response.status_code, response.content, response.headers)
-        raise scrub(error, api_key)
+        raise scrub(error_for(response.status_code, body, response.headers), api_key)
     try:
-        data = cast("dict[str, Any]", response.json()["data"])
+        data = cast("dict[str, Any]", json.loads(body)["data"])
         free = cast("dict[str, Any]", data["free_model_daily_requests"])
         return ProviderCount(
-            used=int(free["used"]),
-            limit=int(free["limit"]),
-            remaining=int(free["remaining"]),
+            used=whole_number(free, "used"),
+            limit=whole_number(free, "limit"),
+            remaining=whole_number(free, "remaining"),
             paid=not bool(data["is_free_tier"]),
         )
-    except (ValueError, KeyError, TypeError) as error:
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+        MalformedStreamError,
+    ) as error:
         message = (
             f"the key endpoint answered in an unknown shape: {type(error).__name__}"
         )
