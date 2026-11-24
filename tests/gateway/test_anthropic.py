@@ -605,6 +605,27 @@ async def test_a_runaway_answer_is_cut_off() -> None:
         await ask(Recorder(stream))
 
 
+BIG = "x" * 3 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"type": "text", "text": BIG},
+        {"type": "thinking", "thinking": BIG, "signature": ""},
+        {"type": "tool_use", "id": "toolu_1", "name": "clock", "input": {"a": BIG}},
+    ],
+    ids=["text", "thinking", "tool-input"],
+)
+async def test_block_starts_count_toward_the_runaway_cut(
+    content: dict[str, object],
+) -> None:
+    stream = sse(start(input_tokens=1), *(block(n, content) for n in range(3)))
+
+    with pytest.raises(GatewayError, match="passed 8388608 characters"):
+        await ask(Recorder(stream))
+
+
 @pytest.mark.parametrize(
     "events",
     [

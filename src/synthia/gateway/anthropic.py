@@ -362,11 +362,14 @@ class _Answer:
         """
         block = self.blocks[whole_number(data, "index")]
         chunk, added = _apply(block, cast("JSON", data["delta"]))
+        self._grow(added)
+        return chunk
+
+    def _grow(self, added: int) -> None:
         self.chars += added
         if self.chars > MAX_ANSWER_CHARS:
             message = f"the answer passed {MAX_ANSWER_CHARS} characters"
             raise MalformedStreamError(message)
-        return chunk
 
     def end_block(self, data: JSON) -> ChatChunk | None:
         return _close(self.blocks[whole_number(data, "index")])
@@ -390,13 +393,16 @@ class _Answer:
         """Open a content block.
 
         Raises:
-            MalformedStreamError: If a block with that index was already opened.
+            MalformedStreamError: If a block with that index was already opened,
+                or the answer grows past ``MAX_ANSWER_CHARS``.
         """
         index = whole_number(data, "index")
         if index in self.blocks:
             message = f"content block {index} was started twice"
             raise MalformedStreamError(message)
         block = dict(cast("JSON", data["content_block"]))
+        # A block may start already holding text, thinking or tool input.
+        self._grow(len(json.dumps(block, ensure_ascii=False)))
         kind = block["type"]
         if kind == "tool_use":
             ordinal = self.tools
