@@ -67,6 +67,7 @@ class Fake:
         self._info = info
         self.errors = list(errors)
         self.fail_after_first = False
+        self.news: tuple[ChatChunk, ...] = ()
         self.calls = 0
         self.requests: list[ChatRequest] = []
 
@@ -78,6 +79,8 @@ class Fake:
         self.requests.append(request)
         self.calls += 1
         if self.errors:
+            for chunk in self.news:
+                yield chunk
             raise self.errors.pop(0)
         yield ChatChunk(text=self._info.id)
         if self.fail_after_first:
@@ -365,6 +368,18 @@ async def test_a_remote_that_fails_mid_answer_is_not_switched(setup: Setup) -> N
     with pytest.raises(ProviderError):
         await collect(setup.router(remote, local).stream(ASK))
     assert local.calls == 0
+
+
+async def test_a_remote_that_fails_after_only_news_is_answered_locally(
+    setup: Setup,
+) -> None:
+    remote, local = Fake(REMOTE, ProviderError("HTTP 529: Overloaded")), Fake(LOCAL)
+    remote.news = (ChatChunk(model="claude", id="m1"),)
+
+    response = await collect(setup.router(remote, local).stream(ASK))
+
+    assert response.text == LOCAL.id
+    assert local.calls == 1
 
 
 async def test_a_failed_remote_with_no_local_model_raises(setup: Setup) -> None:

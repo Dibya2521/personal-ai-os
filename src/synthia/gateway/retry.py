@@ -88,7 +88,7 @@ class RetryingModel:
             try:
                 async with aclosing(self._inner.stream(request)) as chunks:
                     async for chunk in chunks:
-                        started = True
+                        started = started or chunk.answers
                         yield chunk
             except GatewayError as error:
                 wait = self._wait_before_retry(error, attempt, started=started)

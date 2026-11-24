@@ -20,6 +20,7 @@ from synthia.gateway.types import (
     FinishReason,
     Message,
     ModelInfo,
+    PromptProgress,
 )
 
 INFO = ModelInfo("scripted", 1000, vision=False, tools=False)
@@ -31,10 +32,14 @@ class Scripted:
     """Fail with each error in turn, then stream the answer."""
 
     def __init__(
-        self, failures: Sequence[GatewayError], fail_after_chunks: int = 0
+        self,
+        failures: Sequence[GatewayError],
+        fail_after_chunks: int = 0,
+        news: Sequence[ChatChunk] = (),
     ) -> None:
         self.failures = list(failures)
         self.fail_after_chunks = fail_after_chunks
+        self.news = tuple(news)
         self.attempts = 0
 
     @property
@@ -46,7 +51,7 @@ class Scripted:
         self.attempts += 1
         if self.failures:
             error = self.failures.pop(0)
-            for chunk in ANSWER[: self.fail_after_chunks]:
+            for chunk in (*self.news, *ANSWER[: self.fail_after_chunks]):
                 yield chunk
             raise error
         for chunk in ANSWER:
@@ -117,6 +122,31 @@ async def test_nothing_is_retried_once_output_has_started() -> None:
         await listen()
 
     assert seen == ["Hi"]
+    assert (inner.attempts, sleeps.waits) == (1, [])
+
+
+async def test_news_about_the_answer_does_not_count_as_started_output() -> None:
+    news = (
+        ChatChunk(model="claude", id="m1"),
+        ChatChunk(progress=PromptProgress(10, 20)),
+    )
+    inner = Scripted([ProviderError("HTTP 529: Overloaded")], news=news)
+    model, _ = retrying(inner)
+
+    response = await collect(model.stream(HELLO))
+
+    assert response.text == "Hi"
+    assert inner.attempts == 2
+
+
+async def test_a_finished_answer_is_not_retried_even_when_empty() -> None:
+    finished = (ChatChunk(finish_reason=FinishReason.STOP),)
+    inner = Scripted([ProviderError("HTTP 529: Overloaded")], news=finished)
+    model, sleeps = retrying(inner)
+
+    with pytest.raises(ProviderError):
+        await collect(model.stream(HELLO))
+
     assert (inner.attempts, sleeps.waits) == (1, [])
 
 

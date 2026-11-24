@@ -308,6 +308,17 @@ class ChatChunk:
     progress: PromptProgress | None = None
     replay: Replay | None = None
 
+    @property
+    def answers(self) -> bool:
+        """Whether this piece is part of the answer, not only news about it.
+
+        Once one has been passed on, a failure can no longer be retried or
+        answered locally instead: the person may have seen it.
+        """
+        return bool(
+            self.text or self.reasoning or self.tool_calls or self.finish_reason
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ChatResponse:

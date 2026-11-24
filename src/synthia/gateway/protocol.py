@@ -95,7 +95,7 @@ def join(chunks: Iterable[ChatChunk]) -> ChatResponse:
             pending.arguments += delta.arguments
         finish = chunk.finish_reason or finish
         usage = chunk.usage or usage
-        model = model or chunk.model
+        model = chunk.model or model
         replay = chunk.replay or replay
     if finish is None:
         message = "the answer ended without a finish reason"

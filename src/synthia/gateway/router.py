@@ -291,7 +291,7 @@ class Router:
         try:
             async with aclosing(model.stream(request)) as chunks:
                 async for chunk in chunks:
-                    started = True
+                    started = started or chunk.answers
                     yield chunk
         except GatewayError as error:
             local = self._local_for(request)

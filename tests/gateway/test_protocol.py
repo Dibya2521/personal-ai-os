@@ -20,12 +20,15 @@ async def stream_of(chunks: Iterable[ChatChunk]) -> AsyncIterator[ChatChunk]:
         yield chunk
 
 
-async def test_text_deltas_join_in_order_with_the_last_usage() -> None:
+async def test_text_deltas_join_in_order_with_the_last_usage_and_model() -> None:
+    # A retried or locally answered turn passes on the failed attempt's model
+    # name first; the model that answered is the last one named.
     response = await collect(
         stream_of(
             [
+                ChatChunk(model="remote/failed"),
                 ChatChunk(text="Hel", model="qwen/actual"),
-                ChatChunk(text="lo", model="ignored-later"),
+                ChatChunk(text="lo"),
                 ChatChunk(finish_reason=FinishReason.STOP, usage=Usage(5, 2)),
             ]
         )
