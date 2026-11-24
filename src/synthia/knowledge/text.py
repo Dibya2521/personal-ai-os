@@ -37,10 +37,11 @@ class Text:
     Lines end at ``\r\n``, ``\r`` or ``\n``, as Python and editors count
     them, so a citation's line numbers are the editor's and a parser's. Other
     separators (a form feed, U+2028) stay inside a line. A UTF-8 byte order
-    mark is not part of line 1.
+    mark is not part of line 1. ``cut`` says what was left unread, if anything.
     """
 
     pages: tuple[tuple[str, ...], ...]
+    cut: str = ""
 
     @classmethod
     def of_bytes(cls, data: bytes) -> Text:

@@ -1,6 +1,7 @@
 """Small PDFs written byte by byte, so a test knows exactly what each page holds."""
 
 import io
+import zlib
 from collections.abc import Sequence
 
 from pypdf import PdfReader, PdfWriter
@@ -47,6 +48,39 @@ def pdf_of(pages: Sequence[Sequence[str]]) -> bytes:
         objects.append(
             f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
         )
+    return _written(objects)
+
+
+def slow_pdf(draws: int) -> bytes:
+    """Return a one-page PDF of about 1.4 KB that pypdf takes seconds to read.
+
+    The page draws one form ``draws`` times; the form holds 20,000 compressed
+    moves and no text, and pypdf parses it again at every draw.
+    """
+    moves = zlib.compress(b"1 0 0 1 0 0 cm\n" * 20_000, 9)
+    page = b"/X Do\n" * draws
+    return _written(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            f"<< /Length {len(page)} >>\nstream\n".encode() + page + b"\nendstream",
+            (
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+                b" /Resources << /XObject << /X 5 0 R >> >> /Contents 3 0 R >>"
+            ),
+            (
+                f"<< /Length {len(moves)} /Filter /FlateDecode /Type /XObject"
+                " /Subtype /Form /BBox [0 0 1 1]"
+                " /Resources << /Font << /F1 6 0 R >> >> >>\nstream\n"
+            ).encode()
+            + moves
+            + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+    )
+
+
+def _written(objects: Sequence[bytes]) -> bytes:
     out = bytearray(b"%PDF-1.4\n")
     offsets: list[int] = []
     for number, body in enumerate(objects, start=1):

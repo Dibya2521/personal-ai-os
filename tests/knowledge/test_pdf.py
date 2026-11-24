@@ -4,15 +4,18 @@ import pytest
 
 from synthia.knowledge.chunk import Chunking, chunked
 from synthia.knowledge.model import DocumentKind
+from synthia.knowledge.pdf import MAX_PDF_CHARS, extract, pdf_text, read_pdf
 from synthia.knowledge.retrieve import Side, Variant
 from synthia.knowledge.text import Format, Outline, Text, UnreadableError, format_of
 from tests.knowledge.checks import WORDS
 from tests.knowledge.corpus import citations, opened
-from tests.knowledge.pdfs import encrypted, pdf_of
+from tests.knowledge.pdfs import encrypted, pdf_of, slow_pdf
 from tests.knowledge.test_index import indexed
 
 PATH = PurePosixPath("papers/report.pdf")
 SCANNED = "(scanned or images only)"
+# About 10 s of pypdf CPU here: 5x the 2 s limit, and done well inside 2 minutes.
+SLOW_DRAWS = 20
 
 
 def pdf_format() -> Format:
@@ -91,6 +94,32 @@ def test_an_encrypted_pdf_is_not_read_even_when_no_password_opens_it(
 def test_bytes_pypdf_cannot_parse_are_unreadable(data: bytes) -> None:
     with pytest.raises(UnreadableError, match=r"^not a PDF pypdf can read: \w"):
         pdf_format().decode(data)
+
+
+def test_a_pdf_that_takes_too_long_is_not_read() -> None:
+    with pytest.raises(
+        UnreadableError, match=r"^not read: text extraction ran over 2 s$"
+    ):
+        pdf_text(slow_pdf(SLOW_DRAWS), time_limit_s=2)
+
+
+def test_text_beyond_ascii_crosses_from_the_child_unchanged() -> None:
+    data = pdf_of([["café crème"]])
+    in_process = extract(data, MAX_PDF_CHARS).pages
+
+    assert any(not char.isascii() for char in in_process[0])
+    assert pdf_text(data).pages == ((in_process[0],),)
+
+
+def test_text_past_the_limit_is_left_unread_and_says_so() -> None:
+    pages = [["x" * 30], ["y" * 30], ["z" * 30]]
+
+    text = pdf_text(pdf_of(pages), max_chars=45)
+
+    assert text.pages == (("x" * 30,), ("y" * 15,))
+    assert (
+        read_pdf(text, PATH).note == "read the first 2 of 3 pages: over 45 characters"
+    )
 
 
 async def test_an_indexed_pdf_is_found_by_its_words_and_cited_by_page(
