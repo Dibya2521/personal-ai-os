@@ -14,6 +14,7 @@ from synthia.gateway.errors import ConnectionFailedError
 from synthia.gateway.openai_compat import Dialect, Endpoint, OpenAICompatibleModel
 from synthia.gateway.reasoning import allowance_s
 from synthia.gateway.types import ModelInfo
+from synthia.kernel.logs import mask_secrets
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -67,7 +68,8 @@ async def end_thinking(
         and cast("dict[str, object]", answer).get("success") is True
     ):
         return True
-    detail = response.text[:MAX_DETAIL]
+    keys = [] if endpoint.api_key is None else [endpoint.api_key.get_secret_value()]
+    detail = mask_secrets(response.text, keys)[:MAX_DETAIL]
     logger.warning(
         "the local server did not end its thinking: HTTP %s %s",
         response.status_code,

@@ -250,6 +250,29 @@ async def test_a_refused_end_command_is_logged_not_raised(
     assert f"did not end its thinking: HTTP {logged}" in caplog.text
 
 
+async def test_a_refusal_echoing_the_key_is_logged_without_any_of_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    launch_key = "Lk" * 30
+    echoed = f'{{"error":"{"x" * 180}{launch_key}"}}'.encode()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(401, content=echoed)
+
+    endpoint = Endpoint(
+        "http://127.0.0.1:8080/v1",
+        "m",
+        SecretStr(launch_key),
+        dialect=Dialect.LLAMA_CPP,
+    )
+    async with control_client(answer) as client:
+        await end_thinking(client, endpoint, "chatcmpl-1")
+
+    assert "did not end its thinking: HTTP 401" in caplog.text
+    assert "LkLk" not in caplog.text
+
+
 async def test_an_unreachable_server_for_the_end_command_is_logged_not_raised(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
