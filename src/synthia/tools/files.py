@@ -7,6 +7,7 @@ path can reach outside them.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final
@@ -88,12 +89,14 @@ def file_tools(roots: AllowedRoots) -> tuple[FunctionTool, FunctionTool]:
             if b"\0" in handle.read(SNIFF_BYTES):
                 message = f"{path} is a binary file, not text"
                 raise ToolError(message)
-        text = real.read_text(encoding="utf-8", errors="replace")
+        with real.open(encoding="utf-8", errors="replace") as handle:
+            text = handle.read(MAX_READ_CHARS + 1)
+            size = os.fstat(handle.fileno()).st_size
         if len(text) <= MAX_READ_CHARS:
             return text
         return (
             f"{text[:MAX_READ_CHARS]}\n"
-            f"[the first {MAX_READ_CHARS} of {len(text)} characters]"
+            f"[the first {MAX_READ_CHARS} characters of a {size}-byte file]"
         )
 
     def list_files(

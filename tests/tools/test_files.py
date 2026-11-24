@@ -1,7 +1,9 @@
 import json
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -9,6 +11,10 @@ from synthia.agent.policy import Decision, Policy
 from synthia.agent.tools import FunctionTool, ToolError
 from synthia.tools import local_tools
 from synthia.tools.files import MAX_READ_CHARS, AllowedRoots, file_tools
+
+# 8 MB: reading it whole peaks near 16 MB, the bounded read near 80 KB.
+HUGE_LINES: Final = 80_000
+READ_MEMORY_BOUND: Final = 2**20
 
 WINDOWS = sys.platform == "win32"
 
@@ -216,19 +222,40 @@ async def test_a_binary_file_is_refused(tree: Path) -> None:
     )
 
 
-async def test_a_long_file_is_cut_and_says_so(tree: Path) -> None:
+async def test_a_long_file_is_cut_by_characters_and_says_its_size(
+    tree: Path,
+) -> None:
     (tree / "allowed" / "long.txt").write_text(
-        "x" * (MAX_READ_CHARS + 5), encoding="utf-8"
+        "é" * (MAX_READ_CHARS + 5), encoding="utf-8"
     )
+    (tree / "allowed" / "full.txt").write_text("é" * MAX_READ_CHARS, encoding="utf-8")
     read, _ = tools(tree / "allowed")
 
-    text = await read.run(args(path="long.txt"))
+    cut = await read.run(args(path="long.txt"))
+    full = await read.run(args(path="full.txt"))
 
+    size = 2 * (MAX_READ_CHARS + 5)
     assert (
-        text
-        == "x" * MAX_READ_CHARS
-        + f"\n[the first 20000 of {MAX_READ_CHARS + 5} characters]"
+        cut
+        == "é" * MAX_READ_CHARS
+        + f"\n[the first 20000 characters of a {size}-byte file]"
     )
+    assert full == "é" * MAX_READ_CHARS
+
+
+async def test_a_huge_file_is_read_only_as_far_as_the_cut(tree: Path) -> None:
+    line = "x" * 99 + "\n"
+    (tree / "allowed" / "huge.txt").write_text(line * HUGE_LINES, encoding="utf-8")
+    read, _ = tools(tree / "allowed")
+
+    tracemalloc.start()
+    try:
+        await read.run(args(path="huge.txt"))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < READ_MEMORY_BOUND
 
 
 async def test_bytes_that_are_not_utf8_are_replaced(tree: Path) -> None:
