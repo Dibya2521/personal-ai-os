@@ -4,24 +4,48 @@ import logging
 import os
 import stat
 import tempfile
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Final, Literal, TypedDict
 
 import pytest
 
+import synthia.kernel.consent as consent_module
 from synthia.kernel.consent import (
     CONSENT_FILE,
+    CONSENT_LOCK,
     MAX_CONSENT_BYTES,
     MAX_CONSENTS,
+    Consent,
     ConsentBook,
     ConsentError,
     Host,
     Provider,
     Scope,
 )
+from synthia.kernel.files import held_lock, write_text_atomic
 
 WHEN = dt.datetime(2026, 11, 3, 9, 30, tzinfo=dt.UTC)
 OPENROUTER = Provider(name="openrouter", url="https://openrouter.ai/api/v1")
 GEMINI = Provider(name="gemini", url="https://gemini.example/v1")
+SHORT_WAIT_S: Final = 0.05
+THREAD_WAIT_S: Final = 30.0
+REVOKE_HEAD_START_S: Final = 1.0
+ROUNDS: Final = 20
+
+
+class _Decided(TypedDict):
+    granted: bool
+    by: Literal["chat", "cli"]
+
+
+class _By(TypedDict):
+    by: Literal["chat", "cli"]
+
+
+CHAT_YES: Final[_Decided] = {"granted": True, "by": "chat"}
+BY_CLI: Final[_By] = {"by": "cli"}
 
 
 def book(home: Path) -> ConsentBook:
@@ -47,7 +71,106 @@ def test_nothing_decided_allows_nothing_and_writes_nothing(tmp_path: Path) -> No
 
     assert consents.consents() == ()
     assert not consents.allows(OPENROUTER, Scope.CHAT)
-    assert not (tmp_path / CONSENT_FILE).exists()
+    assert book(tmp_path / "not made yet").consents() == ()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_revoke_is_not_undone_by_a_decision_read_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book(tmp_path).decide(OPENROUTER, Scope.CHAT, granted=True, by="cli")
+    writing = threading.Event()
+    go_on = threading.Event()
+
+    def slow_write(path: Path, text: str) -> None:
+        writing.set()
+        go_on.wait(THREAD_WAIT_S)
+        write_text_atomic(path, text)
+
+    monkeypatch.setattr(consent_module, "write_text_atomic", slow_write)
+    chat = threading.Thread(
+        target=book(tmp_path).decide, args=(GEMINI, Scope.CHAT), kwargs=CHAT_YES
+    )
+    chat.start()
+    assert writing.wait(THREAD_WAIT_S)
+    monkeypatch.setattr(consent_module, "write_text_atomic", write_text_atomic)
+    cli = threading.Thread(
+        target=book(tmp_path).revoke, args=("openrouter", Scope.CHAT), kwargs=BY_CLI
+    )
+    cli.start()
+    cli.join(REVOKE_HEAD_START_S)
+    go_on.set()
+    chat.join(THREAD_WAIT_S)
+    cli.join(THREAD_WAIT_S)
+
+    assert book(tmp_path).decision(OPENROUTER, Scope.CHAT) is False
+    assert book(tmp_path).decision(GEMINI, Scope.CHAT) is True
+
+
+def test_decisions_made_while_others_read_and_write_are_all_kept(
+    tmp_path: Path,
+) -> None:
+    failures: list[ConsentError] = []
+
+    def patient() -> ConsentBook:
+        # SQLite's busy wait is not fair: a thread that loops straight back
+        # in can win for seconds, which these back-to-back workers do.
+        return ConsentBook(tmp_path, clock=lambda: WHEN, lock_timeout_s=THREAD_WAIT_S)
+
+    def run(step: Callable[[int], object]) -> None:
+        for i in range(ROUNDS):
+            try:
+                step(i)
+            except ConsentError as error:
+                failures.append(error)
+
+    def decide(prefix: str) -> Callable[[int], object]:
+        def step(i: int) -> object:
+            receiver = Provider(name=f"{prefix}{i}", url=OPENROUTER.url)
+            return patient().decide(receiver, Scope.CHAT, **CHAT_YES)
+
+        return step
+
+    def read(_i: int) -> object:
+        return patient().consents()
+
+    book(tmp_path).decide(OPENROUTER, Scope.CHAT, **CHAT_YES)
+    workers = [
+        threading.Thread(target=run, args=(step,))
+        for step in (decide("a"), decide("b"), read)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    names = {c.receiver.name for c in book(tmp_path).consents()}
+    assert failures == []
+    assert names == {"openrouter"} | {f"{p}{i}" for p in "ab" for i in range(ROUNDS)}
+
+
+def test_a_book_held_by_another_process_refuses_and_allows_nothing(
+    tmp_path: Path,
+) -> None:
+    book(tmp_path).decide(OPENROUTER, Scope.CHAT, granted=True, by="cli")
+    busy = ConsentBook(tmp_path, lock_timeout_s=SHORT_WAIT_S)
+
+    with held_lock(tmp_path / CONSENT_LOCK, timeout_s=SHORT_WAIT_S):
+        assert not busy.allows(OPENROUTER, Scope.CHAT)
+        with pytest.raises(ConsentError, match="stayed locked"):
+            busy.revoke("openrouter", Scope.CHAT, by="cli")
+        with pytest.raises(ConsentError, match="stayed locked"):
+            busy.decide(GEMINI, Scope.CHAT, granted=True, by="cli")
+
+    assert busy.consents() == (
+        Consent(
+            receiver=OPENROUTER,
+            scope=Scope.CHAT,
+            granted=True,
+            decided_at=WHEN,
+            by="cli",
+        ),
+    )
 
 
 def test_a_decision_is_kept_and_the_newest_replaces_it(tmp_path: Path) -> None:

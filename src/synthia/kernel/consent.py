@@ -6,7 +6,9 @@ agent that runs SYNTHIA as its MCP server), a scope
 no, when, and whether it was answered in a chat or with ``synthia consent``.
 They are kept in ``SYNTHIA_HOME/consent.json``, the newest decision for a
 receiver and scope replacing the one before. No decision means no: the request
-stays local.
+stays local. The chat and ``synthia consent`` run in different processes, so
+every read and rewrite holds ``consent.lock``: a revoke is never undone by a
+decision read before it.
 
 A provider is its name and the address its requests go to, so a yes given to
 one address does not follow the name to another. A host is the name it was
@@ -18,6 +20,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import os
+from contextlib import contextmanager
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Final, Literal, final
 
@@ -31,13 +35,15 @@ from pydantic import (
 )
 
 from synthia.kernel.errors import ConfigError
-from synthia.kernel.files import write_text_atomic
+from synthia.kernel.files import LockError, held_lock, write_text_atomic
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 CONSENT_FILE: Final = "consent.json"
+CONSENT_LOCK: Final = "consent.lock"
+LOCK_TIMEOUT_S: Final = 5.0
 CONSENT_VERSION: Final = 1
 MAX_CONSENT_BYTES: Final = 262_144
 MAX_CONSENTS: Final = 1024
@@ -116,9 +122,17 @@ def _now() -> dt.datetime:
 class ConsentBook:
     """The decisions in ``home/consent.json``."""
 
-    def __init__(self, home: Path, clock: Callable[[], dt.datetime] = _now) -> None:
+    def __init__(
+        self,
+        home: Path,
+        clock: Callable[[], dt.datetime] = _now,
+        *,
+        lock_timeout_s: float = LOCK_TIMEOUT_S,
+    ) -> None:
         self.path = home / CONSENT_FILE
+        self._lock = home / CONSENT_LOCK
         self._clock = clock
+        self._lock_timeout_s = lock_timeout_s
 
     def consents(self) -> tuple[Consent, ...]:
         """Return every decision, oldest first.
@@ -126,6 +140,21 @@ class ConsentBook:
         Raises:
             ConsentError: If the file cannot be read or is damaged.
         """
+        if not self._exists():
+            return ()
+        with self._locked():
+            return self._read()
+
+    def _exists(self) -> bool:
+        # A directory listing, because on Windows a stat opens the file and a
+        # writer's replace then fails with "Access is denied".
+        try:
+            with os.scandir(self.path.parent) as entries:
+                return any(e.name == self.path.name for e in entries)
+        except FileNotFoundError:
+            return False
+
+    def _read(self) -> tuple[Consent, ...]:
         try:
             with self.path.open("rb") as file:
                 data = file.read(MAX_CONSENT_BYTES + 1)
@@ -193,10 +222,11 @@ class ConsentBook:
             decided_at=self._clock(),
             by=by,
         )
-        kept = [
-            c for c in self.consents() if (c.receiver, c.scope) != (receiver, scope)
-        ]
-        self._write((*kept, consent))
+        with self._locked():
+            kept = [
+                c for c in self._read() if (c.receiver, c.scope) != (receiver, scope)
+            ]
+            self._write((*kept, consent))
         return consent
 
     def revoke(
@@ -212,27 +242,40 @@ class ConsentBook:
         Raises:
             ConsentError: If the file is damaged or cannot be written.
         """
-        earlier = self.consents()
-        receivers: dict[Provider | Host, None] = dict.fromkeys(
-            c.receiver
-            for c in earlier
-            if isinstance(c.receiver, Provider)
-            and (c.receiver.name, c.scope) == (name, scope)
-        )
-        if current is not None:
-            receivers[current] = None
-        if not receivers:
-            return ()
-        when = self._clock()
-        refused = tuple(
-            Consent(receiver=r, scope=scope, granted=False, decided_at=when, by=by)
-            for r in receivers
-        )
-        kept = [
-            c for c in earlier if c.scope is not scope or c.receiver not in receivers
-        ]
-        self._write((*kept, *refused))
+        with self._locked():
+            earlier = self._read()
+            receivers: dict[Provider | Host, None] = dict.fromkeys(
+                c.receiver
+                for c in earlier
+                if isinstance(c.receiver, Provider)
+                and (c.receiver.name, c.scope) == (name, scope)
+            )
+            if current is not None:
+                receivers[current] = None
+            if not receivers:
+                return ()
+            when = self._clock()
+            refused = tuple(
+                Consent(receiver=r, scope=scope, granted=False, decided_at=when, by=by)
+                for r in receivers
+            )
+            kept = [
+                c
+                for c in earlier
+                if c.scope is not scope or c.receiver not in receivers
+            ]
+            self._write((*kept, *refused))
         return refused
+
+    @contextmanager
+    def _locked(self) -> Generator[None]:
+        # Reads take the lock too: on Windows a replace fails with "Access is
+        # denied" while another process has the file open.
+        try:
+            with held_lock(self._lock, timeout_s=self._lock_timeout_s):
+                yield
+        except LockError as error:
+            raise ConsentError(str(error)) from None
 
     def _write(self, consents: tuple[Consent, ...]) -> None:
         try:

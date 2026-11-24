@@ -1,9 +1,61 @@
-"""Writing a file so a reader sees the old content or the new, never half of it."""
+"""Writing a file so a reader sees the old content or the new, never half of it.
+
+A file that more than one process reads and rewrites is also guarded by a
+lock (:func:`held_lock`), so one process's rewrite never drops another's.
+"""
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+
+class LockError(OSError):
+    """A lock could not be taken."""
+
+
+@contextmanager
+def held_lock(path: Path, *, timeout_s: float) -> Generator[None]:
+    """Hold the lock ``path`` until the block ends, waiting up to ``timeout_s``.
+
+    The lock is SQLite's write lock on the file ``path``: it shuts out every
+    other holder, in this process or another, on Windows, Linux and macOS
+    alike, and the operating system lets it go when its holder exits, even by
+    a crash, so no stale lock is left. ``path`` and missing parent directories
+    are made.
+
+    Raises:
+        LockError: If ``path`` cannot be made or opened as a lock, or another
+            holder kept the lock for ``timeout_s``.
+    """
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # SQLite opens a read-only file read-only, and its lock then shuts out
+        # nobody; refusing such a file keeps the lock real.
+        with path.open("ab"):
+            pass
+        connection = sqlite3.connect(path, timeout=timeout_s, isolation_level=None)
+    except (OSError, sqlite3.Error) as error:
+        message = f"cannot open the lock {path}: {error}"
+        raise LockError(message) from None
+    try:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                message = f"{path} stayed locked by another process for {timeout_s} s"
+            else:
+                message = f"cannot take the lock {path}: {error}"
+            raise LockError(message) from None
+        yield
+    finally:
+        connection.close()
 
 
 def write_text_atomic(path: Path, text: str) -> None:

@@ -1,8 +1,100 @@
+import os
+import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from synthia.kernel.files import write_text_atomic
+from synthia.kernel.files import LockError, held_lock, write_text_atomic
+
+SHORT_WAIT_S = 0.05
+CHILD_START_S = 60.0
+HOLD_IN_CHILD = """
+import sys, time
+from pathlib import Path
+from synthia.kernel.files import held_lock
+with held_lock(Path(sys.argv[1]), timeout_s=5):
+    print("held", flush=True)
+    time.sleep(600)
+"""
+
+
+def test_a_held_lock_shuts_out_a_second_holder_until_let_go(tmp_path: Path) -> None:
+    lock = tmp_path / "a" / "file.lock"
+
+    with (
+        held_lock(lock, timeout_s=SHORT_WAIT_S),
+        pytest.raises(LockError, match="stayed locked by another process"),
+        held_lock(lock, timeout_s=SHORT_WAIT_S),
+    ):
+        pass
+    with held_lock(lock, timeout_s=SHORT_WAIT_S):
+        pass
+
+
+def test_a_lock_held_by_another_process_is_let_go_when_it_is_killed(
+    tmp_path: Path,
+) -> None:
+    lock = tmp_path / "file.lock"
+    child = subprocess.Popen(  # noqa: S603 - this interpreter, fixed code
+        [sys.executable, "-c", HOLD_IN_CHILD, str(lock)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == "held\n"
+        with (
+            pytest.raises(LockError, match="stayed locked"),
+            held_lock(lock, timeout_s=SHORT_WAIT_S),
+        ):
+            pass
+    finally:
+        child.kill()
+        child.communicate(timeout=CHILD_START_S)
+
+    with held_lock(lock, timeout_s=SHORT_WAIT_S):
+        pass
+
+
+def test_a_lock_that_cannot_be_made_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "a").write_text("a file, not a folder", encoding="utf-8")
+
+    with (
+        pytest.raises(LockError, match="cannot open the lock"),
+        held_lock(tmp_path / "a" / "file.lock", timeout_s=SHORT_WAIT_S),
+    ):
+        pass
+
+
+@pytest.mark.skipif(
+    os.name != "nt" and os.geteuid() == 0, reason="root writes read-only files"
+)
+def test_a_read_only_lock_file_is_refused(tmp_path: Path) -> None:
+    lock = tmp_path / "file.lock"
+    with held_lock(lock, timeout_s=SHORT_WAIT_S):
+        pass
+    lock.chmod(stat.S_IREAD)
+    try:
+        with (
+            pytest.raises(LockError, match="cannot open the lock"),
+            held_lock(lock, timeout_s=SHORT_WAIT_S),
+        ):
+            pass
+    finally:
+        lock.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_a_lock_file_holding_other_data_is_refused(tmp_path: Path) -> None:
+    lock = tmp_path / "file.lock"
+    lock.write_bytes(b"not a lock " * 100)
+
+    with (
+        pytest.raises(LockError, match="cannot take the lock"),
+        held_lock(lock, timeout_s=SHORT_WAIT_S),
+    ):
+        pass
 
 
 def test_a_new_file_and_its_directories_are_made(tmp_path: Path) -> None:
