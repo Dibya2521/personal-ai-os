@@ -71,7 +71,7 @@ MAX_FILE_BYTES: Final = 2 * 1024**2
 """A larger file is noted and never read: about four times the largest note
 of a 1,281-note vault (541 KB), and eight times the largest file here."""
 
-SECRET_RULES: Final = 2
+SECRET_RULES: Final = 3
 """Part of every document's recipe, so a change to the rules below re-reads
 every file instead of leaving what the old rules let in or held back."""
 SECRET_NAMES: Final = (
@@ -85,13 +85,13 @@ _KNOWN_FORMATS: Final = re.compile(
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\bgh[pousr]_[A-Za-z0-9]{36,}"
     r"|\bsk-[A-Za-z0-9_-]{20,}"
-    r"|(?<![a-z0-9+.-])[0-9+.-]*+[a-z][a-z0-9+.-]*+://[^\s/:@]++:[^\s/@]++@"
+    r"|(?i:(?<![a-z0-9+.-])[0-9+.-]*+[a-z][a-z0-9+.-]*+://[^\s/:@]*+:[^\s/@]++@)"
 )
 # A scheme or a name is read once from where its run starts, so a long run of
 # such characters is not rescanned from every position inside it.
 _SECRET_NAME: Final = re.compile(
     r"""(?ix)
-    (?<![\w-])(?>[\w-]*?(?:api_?key|secret|token|passw(?:or)?d))[\w-]*+
+    (?<![\w-])(?>[\w-]*?(?:api[_-]?key|secret|token|passw(?:or)?d))[\w-]*+
     ["']?[ \t]*+[:=][ \t]*+
     """
 )

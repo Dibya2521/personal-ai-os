@@ -209,7 +209,7 @@ async def test_a_new_recipe_reads_every_file_again(
 
     assert of(report) == IndexReport(changed=3, chunks=3)
     stamps = await store.stamps(source.id)
-    assert {s.recipe for s in stamps.values()} == {"structure+header/40/2/r1/s2"}
+    assert {s.recipe for s in stamps.values()} == {"structure+header/40/2/r1/s3"}
     assert indexed(db) == INDEXED
 
 
@@ -531,23 +531,29 @@ async def test_a_file_that_looks_like_it_holds_a_secret_is_held_back(
             "names.toml": (
                 "tokenizer = build_tokenizer_v2_fast\ntoken_budget=1000000000000000\n"
             ),
+            "cache.md": "cache at redis://:" + "hunter2@cache.local\n",
+            "intranet.md": "visit HTTP://admin:" + "hunter2@intranet\n",
+            "deploy.ini": f"MY-API-KEY={value}\n",
         },
     )
     await added(store, root)
 
     report = await indexer(store).run()
 
-    assert of(report) == IndexReport(added=7, held_back=12, chunks=7)
+    assert of(report) == IndexReport(added=7, held_back=15, chunks=7)
     held = {path for path, (note, _) in indexed(db).items() if note == HELD_BACK}
     assert held == {
         "AWS_Credentials.toml",
         "app.yaml",
         "aws.txt",
+        "cache.md",
         "call.json",
         "config.py",
         "db.md",
+        "deploy.ini",
         "gh.md",
         "id_rsa.txt",
+        "intranet.md",
         "key.md",
         "llm.md",
         "run.ini",

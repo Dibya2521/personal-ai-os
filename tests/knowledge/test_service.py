@@ -55,7 +55,7 @@ async def test_open_chunks_at_the_embedders_limit_by_default(
     found = await knowledge.search("miso", variant=WORDS)
 
     (passage,) = found.passages
-    assert passage.document.recipe == "lines/32/40/r1/s2"
+    assert passage.document.recipe == "lines/32/40/r1/s3"
     assert passage.chunk.header == ""
 
 
