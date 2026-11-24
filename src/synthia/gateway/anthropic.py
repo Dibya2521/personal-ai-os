@@ -34,8 +34,10 @@ from synthia.gateway.openai_compat import (
     Dialect,
     error_for,
     expect_event_stream,
+    optional_text,
     read_error_body,
     scrub,
+    whole_number,
 )
 from synthia.gateway.sse import aiter_events
 from synthia.gateway.types import (
@@ -348,7 +350,9 @@ class _Answer:
     def begin(self, data: JSON) -> ChatChunk:
         message = cast("JSON", data["message"])
         self._count(message.get("usage"))
-        return ChatChunk(model=message.get("model"), id=message.get("id"))
+        return ChatChunk(
+            model=optional_text(message, "model"), id=optional_text(message, "id")
+        )
 
     def add(self, data: JSON) -> ChatChunk | None:
         """Add a delta to its block.
@@ -356,7 +360,7 @@ class _Answer:
         Raises:
             MalformedStreamError: If the answer grows past ``MAX_ANSWER_CHARS``.
         """
-        block = self.blocks[int(data["index"])]
+        block = self.blocks[whole_number(data, "index")]
         chunk, added = _apply(block, cast("JSON", data["delta"]))
         self.chars += added
         if self.chars > MAX_ANSWER_CHARS:
@@ -365,7 +369,7 @@ class _Answer:
         return chunk
 
     def end_block(self, data: JSON) -> ChatChunk | None:
-        return _close(self.blocks[int(data["index"])])
+        return _close(self.blocks[whole_number(data, "index")])
 
     def finish(self, data: JSON) -> ChatChunk:
         self._count(data.get("usage"))
@@ -388,7 +392,7 @@ class _Answer:
         Raises:
             MalformedStreamError: If a block with that index was already opened.
         """
-        index = int(data["index"])
+        index = whole_number(data, "index")
         if index in self.blocks:
             message = f"content block {index} was started twice"
             raise MalformedStreamError(message)
@@ -398,7 +402,11 @@ class _Answer:
             ordinal = self.tools
             self.tools += 1
             self.blocks[index] = _Block(block, ordinal)
-            call = ToolCallDelta(ordinal, id=str(block["id"]), name=str(block["name"]))
+            call_id, name = optional_text(block, "id"), optional_text(block, "name")
+            if call_id is None or name is None:
+                message = "unexpected chunk shape: a tool call without an id or a name"
+                raise MalformedStreamError(message)
+            call = ToolCallDelta(ordinal, id=call_id, name=name)
             return ChatChunk(tool_calls=(call,))
         self.blocks[index] = _Block(block)
         text = block.get("text") if kind == "text" else None
@@ -410,12 +418,12 @@ class _Answer:
             self.usage |= {k: v for k, v in given.items() if v is not None}
 
     def _usage(self) -> Usage:
-        read = int(self.usage.get("cache_read_input_tokens", 0))
-        written = int(self.usage.get("cache_creation_input_tokens", 0))
-        uncached = int(self.usage.get("input_tokens", 0))
+        read = whole_number(self.usage, "cache_read_input_tokens", missing=0)
+        written = whole_number(self.usage, "cache_creation_input_tokens", missing=0)
+        uncached = whole_number(self.usage, "input_tokens", missing=0)
         return Usage(
             prompt_tokens=uncached + read + written,
-            completion_tokens=int(self.usage.get("output_tokens", 0)),
+            completion_tokens=whole_number(self.usage, "output_tokens", missing=0),
             cached_prompt_tokens=read,
             cache_write_tokens=written,
         )

@@ -344,6 +344,24 @@ MALFORMED: list[dict[str, object]] = [
     {"choices": "not a list"},
     {"choices": [{"delta": {"tool_calls": [{"function": {}}]}}]},
     {"usage": {"prompt_tokens": 1}},
+    {"usage": {"prompt_tokens": float("inf"), "completion_tokens": 1}},
+    {"usage": {"prompt_tokens": 10**40, "completion_tokens": 1}},
+    {"usage": {"prompt_tokens": -5, "completion_tokens": 1}},
+    {"usage": {"prompt_tokens": True, "completion_tokens": 1}},
+    {"usage": {"prompt_tokens": "7", "completion_tokens": 1.5}},
+    {"prompt_progress": {"processed": float("inf"), "total": 1}},
+    {"choices": [{"delta": {"tool_calls": [{"index": True}]}}]},
+    {"choices": [{"delta": {"content": 5}}]},
+    {"choices": [{"delta": {"reasoning": ["thought"]}}]},
+    {"model": {"a": 1}, "choices": [{"delta": {}}]},
+    {"id": 7, "choices": [{"delta": {}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": 1}]}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"name": 7}}]}}]},
+    {
+        "choices": [
+            {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": [1]}}]}}
+        ]
+    },
 ]
 
 

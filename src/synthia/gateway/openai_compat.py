@@ -65,6 +65,8 @@ PLAIN_BODY: Final = MappingProxyType({"accept-encoding": IDENTITY})
 SCHEMA_NAME = "response"
 # Thinking models stream their working under one of these, depending on the server.
 REASONING_KEYS = ("reasoning_content", "reasoning")
+# Above any real token count or index, and inside a signed 32-bit SQLite integer.
+MAX_COUNT = 2**31 - 1
 
 type JSON = dict[str, Any]
 
@@ -192,7 +194,8 @@ def parse_chunk(data: JSON) -> ChatChunk:
         usage_data = data.get("usage")
         usage = (
             Usage(
-                int(usage_data["prompt_tokens"]), int(usage_data["completion_tokens"])
+                whole_number(usage_data, "prompt_tokens"),
+                whole_number(usage_data, "completion_tokens"),
             )
             if usage_data
             else None
@@ -203,18 +206,22 @@ def parse_chunk(data: JSON) -> ChatChunk:
         reason = choice.get("finish_reason")
         read = cast("JSON | None", data.get("prompt_progress"))
         return ChatChunk(
-            text=delta.get("content") or "",
-            reasoning=next((delta[k] for k in REASONING_KEYS if delta.get(k)), ""),
+            text=optional_text(delta, "content") or "",
+            reasoning=next(
+                (t for k in REASONING_KEYS if (t := optional_text(delta, k))), ""
+            ),
             tool_calls=tuple(
                 _tool_delta(t)
                 for t in cast("list[JSON]", delta.get("tool_calls") or [])
             ),
             finish_reason=FinishReason.parse(reason) if reason else None,
             usage=usage,
-            model=data.get("model"),
-            id=data.get("id"),
+            model=optional_text(data, "model"),
+            id=optional_text(data, "id"),
             progress=(
-                PromptProgress(int(read["processed"]), int(read["total"]))
+                PromptProgress(
+                    whole_number(read, "processed"), whole_number(read, "total")
+                )
                 if read
                 else None
             ),
@@ -227,11 +234,46 @@ def parse_chunk(data: JSON) -> ChatChunk:
 def _tool_delta(data: JSON) -> ToolCallDelta:
     function = cast("JSON", data.get("function") or {})
     return ToolCallDelta(
-        index=int(data["index"]),
-        id=data.get("id"),
-        name=function.get("name"),
-        arguments=function.get("arguments") or "",
+        index=whole_number(data, "index"),
+        id=optional_text(data, "id"),
+        name=optional_text(function, "name"),
+        arguments=optional_text(function, "arguments") or "",
     )
+
+
+def optional_text(data: JSON, key: str) -> str | None:
+    """Return ``data[key]`` if it is text, None if it is missing or null.
+
+    Raises:
+        MalformedStreamError: If the value is anything else; it would otherwise
+            fail later, outside the error handling that retries or falls back.
+    """
+    value = data.get(key)
+    if value is None or isinstance(value, str):
+        return value
+    message = f"unexpected chunk shape: {key} is a {type(value).__name__}"
+    raise MalformedStreamError(message)
+
+
+def whole_number(data: JSON, key: str, *, missing: int | None = None) -> int:
+    """Return ``data[key]`` if it is a whole number from 0 to :data:`MAX_COUNT`.
+
+    ``missing`` is returned when the key is absent; without it, absent is
+    malformed too. A bool, a float, a numeric string, infinity and a number
+    too large for SQLite are all refused.
+
+    Raises:
+        MalformedStreamError: If the value is anything else.
+    """
+    value = data.get(key, missing)
+    if (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= MAX_COUNT
+    ):
+        return value
+    message = f"unexpected chunk shape: {key} is not a whole number up to {MAX_COUNT}"
+    raise MalformedStreamError(message)
 
 
 def _error_detail(body: object) -> str | None:

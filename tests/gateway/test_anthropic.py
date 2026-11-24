@@ -13,6 +13,7 @@ from synthia.gateway.errors import (
     BadRequestError,
     GatewayError,
     IncompleteResponseError,
+    MalformedStreamError,
     ProviderError,
     RateLimitedError,
 )
@@ -315,6 +316,53 @@ async def test_an_overload_inside_the_stream_is_a_retryable_provider_error() -> 
 
     assert raised.value.retryable
     assert KEY not in str(raised.value)
+
+
+@pytest.mark.parametrize("field", ["model", "id"])
+async def test_a_message_start_with_a_non_text_name_is_malformed(field: str) -> None:
+    opened = start(input_tokens=1)
+    message = opened["message"]
+    assert isinstance(message, dict)
+    opened["message"] = {**message, field: {"a": 1}}
+
+    with pytest.raises(MalformedStreamError, match=f"{field} is a dict"):
+        await ask(Recorder(sse(opened)))
+
+
+@pytest.mark.parametrize("tokens", [float("inf"), 10**40, -5, True, 1.5])
+async def test_a_token_count_that_is_not_a_whole_number_is_malformed(
+    tokens: object,
+) -> None:
+    body = sse(
+        start(input_tokens=1),
+        {"type": "message_delta", "delta": {}, "usage": {"output_tokens": tokens}},
+    )
+
+    with pytest.raises(MalformedStreamError, match="output_tokens is not a whole"):
+        await ask(Recorder(body))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "problem"),
+    [
+        ("id", 5, "id is a int"),
+        ("name", {"a": 1}, "name is a dict"),
+        ("name", None, "without an id or a name"),
+    ],
+)
+async def test_a_tool_call_without_a_text_id_or_name_is_malformed(
+    field: str, value: object, problem: str
+) -> None:
+    content: dict[str, object] = {
+        "type": "tool_use",
+        "id": "toolu_1",
+        "name": "clock",
+        "input": {},
+    }
+    content[field] = value
+
+    with pytest.raises(MalformedStreamError, match=problem):
+        await ask(Recorder(sse(start(input_tokens=1), block(0, content))))
 
 
 async def test_a_stream_error_with_the_key_at_the_cut_leaves_no_part_of_it() -> None:
