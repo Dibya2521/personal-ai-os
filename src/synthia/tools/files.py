@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Annotated, Final
 from pydantic import Field
 
 from synthia.agent.tools import Effect, FunctionTool, Reach, ToolError
+from synthia.kernel.files import on_network_drive
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -24,7 +25,6 @@ MAX_READ_CHARS: Final = 20_000
 SNIFF_BYTES: Final = 8192
 DEFAULT_LIST_LIMIT: Final = 50
 MAX_LIST_LIMIT: Final = 500
-UNC_PREFIX: Final = "\\\\"
 
 
 def _same_drive(path: Path, root: Path) -> bool:
@@ -61,11 +61,9 @@ class AllowedRoots:
             raise ToolError(message)
         given = Path(path).expanduser()
         named = given if given.is_absolute() else self.roots[0] / given
-        # Resolving opens the path, and on Windows opening \\host\share (or a
-        # \\?\ or \\.\ device path) connects and signs in to that host first,
-        # sending the user's credentials. Such a drive is refused on its
-        # spelling alone unless an allowed folder is on it.
-        if named.drive.startswith(UNC_PREFIX) and not any(
+        # Resolving would contact the host; refused unless an allowed folder is
+        # on that drive.
+        if on_network_drive(named) and not any(
             _same_drive(named, root) for root in self.roots
         ):
             message = f"{path} is outside the allowed folders"

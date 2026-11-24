@@ -273,7 +273,7 @@ def _image(rest: str) -> Command:
         path, _, text = rest.partition(" ")
     if not path:
         return Invalid("/image needs a path")
-    return ShowImage(Path(path), text.strip() or DEFAULT_IMAGE_QUESTION)
+    return ShowImage(Path(path).expanduser(), text.strip() or DEFAULT_IMAGE_QUESTION)
 
 
 def _plan(rest: str) -> Command:

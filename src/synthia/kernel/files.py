@@ -10,10 +10,29 @@ import sqlite3
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+NETWORK_DRIVE_PREFIX: Final = "\\\\"
+NT_PREFIX: Final = "\\??\\"
+
+
+def on_network_drive(path: Path) -> bool:
+    """Return whether ``path`` names a network share or a device, by spelling alone.
+
+    Such a path starts with two backslashes or slashes: a share on another
+    host, or a device. On Windows, opening or even stat-ing it first connects
+    and signs in to that host, sending the user's credentials, and can stall
+    for tens of seconds, so it is recognised without touching the file system.
+    The NT form that starts with a backslash, two question marks and a
+    backslash reaches shares too. A drive letter mapped to a share, or a link
+    to one, is not seen by spelling.
+    """
+    return path.drive.startswith(NETWORK_DRIVE_PREFIX) or str(path).startswith(
+        NT_PREFIX
+    )
 
 
 class LockError(OSError):

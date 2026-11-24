@@ -47,6 +47,10 @@ from synthia.interfaces.commands import (
         ("/persona set wit=0.3", AdjustPersona({"wit": 0.3})),
         ("/persona set wit=0.3  warmth=1", AdjustPersona({"wit": 0.3, "warmth": 1.0})),
         ("/image cat.png", ShowImage(Path("cat.png"), DEFAULT_IMAGE_QUESTION)),
+        (
+            "/image ~/cat.png",
+            ShowImage(Path.home() / "cat.png", DEFAULT_IMAGE_QUESTION),
+        ),
         ("/image cat.png  is it asleep? ", ShowImage(Path("cat.png"), "is it asleep?")),
         (
             '/image "My Pictures/cat 1.png" is it asleep?',

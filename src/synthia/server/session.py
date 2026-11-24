@@ -47,6 +47,7 @@ from synthia.gateway.types import (
     Reasoning,
     ToolCall,
 )
+from synthia.kernel.files import on_network_drive
 from synthia.knowledge.tool import CITED, DEEP, SEARCH_KNOWLEDGE
 from synthia.memory.store import ToolUse, Turn
 from synthia.memory.window import ContextWindow, message_chars, tools_chars
@@ -118,6 +119,9 @@ def load_image(path: Path) -> ImagePart:
     media_type = MEDIA_TYPES.get(path.suffix.lower())
     if media_type is None:
         message = f"{path.name} is not a PNG, JPEG, WebP or GIF image"
+        raise ImageError(message)
+    if on_network_drive(path):
+        message = f"{path} is on a network share or device; copy it to this machine"
         raise ImageError(message)
     try:
         size = path.stat().st_size

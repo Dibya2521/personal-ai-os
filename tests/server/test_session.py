@@ -1,6 +1,8 @@
+import os
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -321,6 +323,29 @@ def test_images_that_cannot_be_sent_are_refused_before_any_request(
         load_image(tmp_path / "absent.png")
     with pytest.raises(ImageError, match="the limit is 20 MB"):
         load_image(huge)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="network drives are a Windows spelling")
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\\192.0.2.1\share\cat.png",
+        "//192.0.2.1/share/cat.png",
+        r"\\.\pipe\cat.png",
+        r"\??\UNC\192.0.2.1\share\cat.png",
+    ],
+)
+def test_an_image_on_a_network_share_is_refused_without_contacting_it(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def contacted(*_args: object, **_kwargs: object) -> NoReturn:
+        message = "the share was contacted"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(Path, "stat", contacted)
+
+    with pytest.raises(ImageError, match="on a network share or device"):
+        load_image(Path(path))
 
 
 RESUMED = (
