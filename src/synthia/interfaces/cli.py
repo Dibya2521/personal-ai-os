@@ -34,7 +34,7 @@ from synthia.interfaces import (
     model_commands,
 )
 from synthia.interfaces import doctor as doctor_checks
-from synthia.interfaces.chat import run_chat, visible
+from synthia.interfaces.chat import run_chat, visible, visible_lines
 from synthia.interfaces.daemon_client import (
     DaemonError,
     ask_daemon,
@@ -239,7 +239,7 @@ def chat(
                 daemon, Console(), persona=persona, use_remote=use_remote, resume=resume
             )
     except (ConfigError, PersonaError, DaemonError) as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
 
 
@@ -256,7 +256,7 @@ def serve() -> None:
         with logging_to(settings, settings.home / CHAT_LOG):
             asyncio.run(run_daemon(settings, local_service(settings)))
     except (ConfigError, PersonaError) as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     except KeyboardInterrupt:
         typer.echo("stopped")
@@ -272,7 +272,7 @@ def stop() -> None:
     try:
         stopped = asyncio.run(stop_running(_settings(stored_keys=False).home))
     except DaemonError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     typer.echo("daemon stopped" if stopped else "no daemon running")
 
@@ -307,7 +307,7 @@ def memory_consolidate() -> None:
     try:
         done = asyncio.run(consolidate_memory(_settings().home))
     except RpcError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     except KeyboardInterrupt:
         typer.echo("stopped; facts merged so far stay merged")
@@ -325,7 +325,7 @@ def memory_consolidate() -> None:
         f"in {done.seconds:.1f} s"
     )
     if done.error is not None:
-        typer.echo(f"error: {done.error}", err=True)
+        _error_line(done.error)
         raise typer.Exit(doctor_checks.Status.FAIL)
 
 
@@ -401,7 +401,7 @@ def knowledge_index() -> None:
         typer.echo("stopped; what was read so far is kept")
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     if done.report is None:
-        typer.echo(f"error: {done.error}", err=True)
+        _error_line(done.error)
         raise typer.Exit(doctor_checks.Status.FAIL)
     typer.echo(_index_line(done.report))
     if done.report.unavailable:
@@ -448,7 +448,7 @@ def knowledge_search(
     if found.deep is not None:
         typer.echo(_deep_line(found.deep))
         if found.deep.note is not None:
-            typer.echo(found.deep.note)
+            typer.echo(visible_lines(found.deep.note))
     if not found.passages:
         typer.echo("nothing found")
     for number, passage in enumerate(found.passages):
@@ -465,7 +465,7 @@ def _ask_knowledge(method: str, params: Params) -> object:
         _require_a_model(settings)
         result = asyncio.run(ask_daemon(settings.home, method, params))
     except (ConfigError, DaemonError, RpcError) as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     return result
 
@@ -564,7 +564,7 @@ def budget(
     try:
         report = asyncio.run(budget_report(_settings(), check=check))
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     for line in report.lines:
         typer.echo(line)
@@ -586,7 +586,7 @@ def providers() -> None:
         selected = select_remote(settings)
         known = load_providers(settings.home)
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     for provider in known.values():
         chosen = "selected" if provider.name == selected.name else "not selected"
@@ -616,7 +616,7 @@ def keys_set(
             KeyStore(settings.home, SystemCredentials()), provider, typed
         )
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     typer.echo(said)
 
@@ -629,7 +629,7 @@ def keys_list() -> None:
         known = load_providers(settings.home)
         stored = KeyStore(settings.home, SystemCredentials()).load()
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     from_env = api_key_variables(DEFAULT_ENV_FILE)
     for line in key_commands.key_lines(known, stored.keys(), from_env):
@@ -652,7 +652,7 @@ def keys_remove(
             api_key_variables(DEFAULT_ENV_FILE),
         )
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     typer.echo(said)
 
@@ -748,7 +748,7 @@ def consent_list() -> None:
             load_hosts(settings.home / HOSTS_FILE),
         )
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     for line in lines:
         typer.echo(line)
@@ -792,7 +792,7 @@ def consent_grant(
                 book, chosen, _receivers(settings), private=private
             )
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     typer.echo(said)
 
@@ -835,7 +835,7 @@ def consent_revoke(
             else consent_commands.revoke(book, chosen, receivers, private=private)
         )
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
     typer.echo(said)
 
@@ -870,8 +870,13 @@ def _receivers(settings: Settings) -> dict[str, Provider]:
     }
 
 
+def _error_line(problem: object) -> None:
+    """Print ``problem`` as an error; its text may come from a provider or a file."""
+    typer.echo(f"error: {visible(str(problem))}", err=True)
+
+
 def _fail(message: str) -> NoReturn:
-    typer.echo(f"error: {message}", err=True)
+    _error_line(message)
     raise typer.Exit(doctor_checks.Status.FAIL)
 
 
@@ -911,7 +916,7 @@ def _settings(*, stored_keys: bool = True) -> Settings:
     try:
         return load_settings(stored_keys=stored_keys)
     except ConfigError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
 
 
@@ -1036,7 +1041,7 @@ def models_install(
     try:
         asyncio.run(run())
     except SynthiaError as error:
-        typer.echo(f"error: {error}", err=True)
+        _error_line(error)
         raise typer.Exit(doctor_checks.Status.WARN) from None
 
 

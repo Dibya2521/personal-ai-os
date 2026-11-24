@@ -30,7 +30,7 @@ from synthia.agent.trace import (
     TurnFailed,
     read_trace,
 )
-from synthia.interfaces.chat import shorten
+from synthia.interfaces.chat import shorten, visible
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -39,9 +39,14 @@ if TYPE_CHECKING:
     from synthia.agent.trace import Record
 
 
+def _line(text: str) -> Text:
+    """Return a node label showing ``text`` with terminal controls escaped."""
+    return Text(visible(text))
+
+
 def _preview(text: str) -> str:
     """Return ``text`` on one line, shortened, so each node stays one line."""
-    return shorten(" ".join(text.split()))
+    return shorten(visible(" ".join(text.split())))
 
 
 def _turn(record: TurnBegan, tz: tzinfo | None) -> str:
@@ -153,8 +158,8 @@ def _end(calls: dict[str, tuple[Tree, str]], step: Tree, record: ToolEnded) -> N
         node = step.add("")
     outcome = "ok" if record.ok else "failed"
     flagged = f" | flagged: {', '.join(record.flags)}" if record.flags else ""
-    node.label = Text(f"{began} | {outcome}{flagged} | {record.seconds:.1f} s")
-    node.add(Text(_preview(record.result.text)))
+    node.label = _line(f"{began} | {outcome}{flagged} | {record.seconds:.1f} s")
+    node.add(_line(_preview(record.result.text)))
 
 
 class _Branches:
@@ -173,40 +178,42 @@ class _Branches:
         match record:
             case TurnBegan():
                 self._turn = self._section = self._step = self._root.add(
-                    Text(_turn(record, self._tz))
+                    _line(_turn(record, self._tz))
                 )
                 self._calls = {}
             case ModelAnswered():
-                self._step = self._section.add(Text(_model(record)))
+                self._step = self._section.add(_line(_model(record)))
             case ToolBegan():
                 began = _call(record)
-                node = self._step.add(Text(f"{began} | did not finish"))
+                node = self._step.add(_line(f"{began} | did not finish"))
                 self._calls[record.call_id] = (node, began)
             case ToolEnded():
                 _end(self._calls, self._step, record)
             case TurnEnded():
-                self._turn.add(Text(f"{record.outcome} | {_preview(record.text.text)}"))
+                self._turn.add(
+                    _line(f"{record.outcome} | {_preview(record.text.text)}")
+                )
             case TurnFailed():
-                self._turn.add(Text(f"failed | {_preview(record.reason)}"))
+                self._turn.add(_line(f"failed | {_preview(record.reason)}"))
             case ServiceChanged():
-                self._root.add(Text(_service(record, self._tz)))
+                self._root.add(_line(_service(record, self._tz)))
             case ConsolidationRan():
-                self._root.add(Text(_consolidation(record, self._tz)))
+                self._root.add(_line(_consolidation(record, self._tz)))
             case IndexRan():
-                self._root.add(Text(_index(record, self._tz)))
+                self._root.add(_line(_index(record, self._tz)))
             case _:
                 self._plan(record)
 
     def _plan(self, record: PlanMade | PlanStepStarted | PlanAnswerStarted) -> None:
         match record:
             case PlanMade():
-                self._turn.add(Text(_plan(record)))
+                self._turn.add(_line(_plan(record)))
             case PlanStepStarted():
                 text = f"step {record.number}: {_preview(record.text)}"
-                self._section = self._step = self._turn.add(Text(text))
+                self._section = self._step = self._turn.add(_line(text))
             case _:
                 self._section = self._step = self._turn.add(
-                    Text("answer from the steps")
+                    _line("answer from the steps")
                 )
 
 
@@ -214,13 +221,13 @@ def build_tree(
     name: str, records: list[Record], unreadable: int = 0, tz: tzinfo | None = None
 ) -> Tree:
     """Return the tree of the session ``name``, with times in ``tz`` (local if None)."""
-    root = Tree(Text(f"session {name}"))
+    root = Tree(_line(f"session {name}"))
     branches = _Branches(root, tz)
     for record in records:
         branches.add(record)
     if unreadable:
         lines = "line" if unreadable == 1 else "lines"
-        root.add(Text(f"{unreadable} {lines} could not be read"))
+        root.add(_line(f"{unreadable} {lines} could not be read"))
     return root
 
 

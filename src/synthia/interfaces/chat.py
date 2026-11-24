@@ -102,11 +102,12 @@ def read_message(read: ReadLine) -> str:
 def describe_call(finished: ToolFinished) -> str:
     """Return the dim line shown for one tool call."""
     call = finished.call
-    outcome = "ok" if finished.ok else shorten(finished.result)
-    arguments = shorten(call.arguments or "{}")
+    outcome = "ok" if finished.ok else shorten(visible(finished.result))
+    arguments = shorten(visible(call.arguments or "{}"))
     flagged = f" | flagged: {', '.join(finished.flags)}" if finished.flags else ""
     return (
-        f"tool {call.name} {arguments} | {outcome}{flagged} | {finished.seconds:.1f} s"
+        f"tool {visible(call.name)} {arguments} | {outcome}{flagged} | "
+        f"{finished.seconds:.1f} s"
     )
 
 
@@ -145,6 +146,11 @@ def visible(text: str) -> str:
         c if c.isprintable() or c == "\t" else c.encode("unicode_escape").decode()
         for c in text
     )
+
+
+def visible_lines(text: str) -> str:
+    """Return ``text`` escaped as :func:`visible` does, keeping its line breaks."""
+    return "\n".join(visible(line) for line in text.split("\n"))
 
 
 def _whole(arguments: str) -> str:
@@ -225,7 +231,7 @@ def describe(report: TurnReport) -> str:
         tokens = f"{report.prompt_tokens} in, {report.completion_tokens} out"
     level = [] if report.reasoning is None else [f"thinking {report.reasoning.value}"]
     parts = [report.route, report.model, *level, tokens, f"{report.seconds:.1f} s"]
-    return " | ".join(parts)
+    return visible(" | ".join(parts))
 
 
 class ThinkingTimer:
@@ -322,7 +328,7 @@ class AnswerLines:
 
     def text(self, text: str) -> None:
         """Print ``text`` where the answer has got to."""
-        self._console.print(text, end="", markup=False, highlight=False)
+        self._console.print(visible_lines(text), end="", markup=False, highlight=False)
         self._open = self._open or bool(text)
         self.said = self.said or bool(text)
 
@@ -503,10 +509,14 @@ class ChatApp[T: Talk]:
             self._note(NO_CONSENT_LOCAL)
 
     def _note(self, text: str) -> None:
-        self.console.print(text, style="cyan", markup=False, highlight=False)
+        self.console.print(
+            visible_lines(text), style="cyan", markup=False, highlight=False
+        )
 
     def _error(self, text: str) -> None:
-        self.console.print(text, style="red", markup=False, highlight=False)
+        self.console.print(
+            visible_lines(text), style="red", markup=False, highlight=False
+        )
 
 
 async def _shown(
