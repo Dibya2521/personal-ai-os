@@ -281,6 +281,20 @@ async def test_a_folder_excluded_later_loses_its_documents(
     assert sorted(indexed(db)) == ["a.md", "c.txt"]
 
 
+async def test_an_exclude_covering_every_file_still_removes_them(
+    store: KnowledgeStore, tmp_path: Path, db: Path
+) -> None:
+    vault = planted(tmp_path / "vault", {"diary/day1.md": "my private diary\n"})
+    await added(store, vault)
+    await indexer(store).run()
+    await added(store, vault, "diary")
+
+    report = await indexer(store).run()
+
+    assert of(report) == IndexReport(removed=1)
+    assert not indexed(db)
+
+
 async def test_a_symlink_is_passed_over(
     store: KnowledgeStore, root: Path, tmp_path: Path, db: Path
 ) -> None:

@@ -536,6 +536,21 @@ class Indexer:
             run.unavailable.append(source.name)
             return
         stamps = await self._store.stamps(source.id)
+        excluded = [
+            stamp.document
+            for path, stamp in stamps.items()
+            if _excluded(path, source.excludes)
+        ]
+        if excluded:
+            # Before the empty-listing guard: an exclude that covers every file
+            # also lists empty, and what it covers must still leave the index.
+            await self._steps.run(self._removed(run, excluded))
+            run.removed += len(excluded)
+            stamps = {
+                path: stamp
+                for path, stamp in stamps.items()
+                if not _excluded(path, source.excludes)
+            }
         if not walked.files and not walked.unlisted and stamps:
             # An unmounted share or an unsynced folder lists as empty: never
             # take that as every file deleted.
