@@ -222,14 +222,19 @@ async def test_a_daemon_that_will_not_stop_is_reported(tmp_path: Path) -> None:
         await stopped(tmp_path, info, 0.2)
 
 
-async def test_an_image_the_daemon_cannot_send_is_an_image_error(
-    tmp_path: Path,
+async def test_a_relative_image_is_looked_for_in_the_chats_own_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    chat_folder = tmp_path / "chat"
+    chat_folder.mkdir()
     with private_daemon(keyed(tmp_path)) as info:
         async with conversation(info, refuse) as talk:
-            with pytest.raises(ImageError, match=r"missing\.png"):
+            monkeypatch.chdir(chat_folder)
+            with pytest.raises(ImageError) as refused:
                 async for _ in talk.turn("see", images=(Path("missing.png"),)):
                     pass
+
+    assert str(chat_folder / "missing.png") in str(refused.value)
 
 
 async def test_a_daemon_that_goes_away_mid_conversation_is_a_failed_answer(

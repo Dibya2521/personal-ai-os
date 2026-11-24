@@ -10,7 +10,7 @@ Methods, client to daemon:
 - ``hello`` {} returns the daemon's ``version``, the conversation's ``persona``
   how many ``sessions`` the daemon holds, and the ``warnings`` it had at start
   (an MCP server that did not start, a broken ``mcp.toml``).
-- ``turn`` {``text``, ``plan``, ``deep``, ``images``: paths} returns the turn's
+- ``turn`` {``text``, ``plan``, ``deep``, ``images``: absolute paths} returns the turn's
   report, after notifications ``chunk``, ``tool`` and ``plan``; its
   ``confined`` says the conversation holds private text, so it stays on this
   machine until ``reset``. With ``deep`` the person's files are first
@@ -163,7 +163,7 @@ class TurnParams(_Params):
     text: str = Field(min_length=1)
     plan: bool = False
     deep: bool = False
-    images: tuple[Path, ...] = ()
+    images: tuple[AbsolutePath, ...] = ()
 
 
 class ThinkParams(_Params):

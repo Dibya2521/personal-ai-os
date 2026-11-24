@@ -341,6 +341,11 @@ async def test_commands_answer_with_lines_to_show(tmp_path: Path) -> None:
         ("budget", {"now": True}, "now: Extra inputs"),
         ("forget_fact", {"fact": 0}, "fact: Input should be greater than or equal"),
         ("forget_about", {"words": ""}, "words: String should have at least 1"),
+        (
+            "turn",
+            {"text": "see", "images": ["shot.png"]},
+            "images.0: Value error, must be an absolute path",
+        ),
     ],
     ids=[
         "no-text",
@@ -349,6 +354,7 @@ async def test_commands_answer_with_lines_to_show(tmp_path: Path) -> None:
         "params-for-none",
         "fact-zero",
         "no-words",
+        "relative-image",
     ],
 )
 async def test_params_that_do_not_fit_are_refused_by_name(
@@ -364,9 +370,10 @@ async def test_params_that_do_not_fit_are_refused_by_name(
 async def test_an_image_that_cannot_be_sent_is_refused_with_its_own_code(
     tmp_path: Path,
 ) -> None:
+    missing = str(tmp_path / "missing.png")
     async with daemon(tmp_path, Local()) as info, client(info) as talk:
         with pytest.raises(RpcError, match=r"missing\.png") as refused:
-            await talk.call("turn", {"text": "see", "images": ["missing.png"]})
+            await talk.call("turn", {"text": "see", "images": [missing]})
 
     assert refused.value.code == IMAGE_REFUSED
 

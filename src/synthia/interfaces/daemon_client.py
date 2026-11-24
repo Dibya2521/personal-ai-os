@@ -586,7 +586,7 @@ class RemoteConversation:
             "text": text,
             "plan": plan,
             "deep": deep,
-            "images": [str(p) for p in images],
+            "images": [str(p.absolute()) for p in images],
         }
         request = asyncio.ensure_future(self.peer.request("turn", params))
         request.add_done_callback(lambda _: items.put_nowait(_DONE))
