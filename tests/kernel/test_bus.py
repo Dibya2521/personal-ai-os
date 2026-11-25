@@ -189,6 +189,28 @@ async def test_close_without_drain_discards_what_is_queued() -> None:
     assert started == ["a"]
 
 
+async def test_close_without_drain_releases_every_blocked_publisher() -> None:
+    bus = EventBus()
+    never = asyncio.Event()
+
+    async def stuck(_: Heard) -> None:
+        await never.wait()
+
+    subscription = bus.subscribe(Heard, stuck, capacity=1)
+    await bus.publish(Heard(text="held"))
+    await asyncio.sleep(0)
+    await bus.publish(Heard(text="queued"))
+    blocked = [asyncio.create_task(bus.publish(Heard(text=str(n)))) for n in range(3)]
+    await asyncio.sleep(0.01)
+    assert not any(task.done() for task in blocked)
+
+    await asyncio.wait_for(bus.close(drain=False), timeout=1)
+    done, _ = await asyncio.wait(blocked, timeout=1)
+
+    assert len(done) == len(blocked)
+    assert subscription.stats.dropped == 1 + len(blocked)
+
+
 async def test_nothing_is_accepted_after_close() -> None:
     bus = EventBus()
     await bus.close()

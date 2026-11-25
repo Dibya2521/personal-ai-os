@@ -122,6 +122,21 @@ class Subscription[E: Event]:
         self._task.cancel()
         # wait() neither re-raises the consumer's cancellation nor swallows our own.
         await asyncio.wait([self._task])
+        await self._release_blocked_publishers()
+
+    async def _release_blocked_publishers(self) -> None:
+        """Discard what is queued until no publisher waits for room.
+
+        Nothing takes from the queue once the consumer stops, so a publisher
+        waiting on a full ``BLOCK`` queue would otherwise wait forever.
+        """
+        while not self._queue.empty():
+            while not self._queue.empty():
+                self._queue.get_nowait()
+                self._queue.task_done()
+                self.stats.dropped += 1
+            # Each freed slot wakes one waiting publisher, which queues its event.
+            await asyncio.sleep(0)
 
     async def _consume(self) -> None:
         while True:
