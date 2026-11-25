@@ -113,8 +113,14 @@ class Redactor:
         self.add(secrets)
 
     def add(self, secrets: Iterable[str]) -> None:
-        """Register more secret values, skipping those ``maskable`` refuses."""
-        self._secrets.update(secret for secret in secrets if maskable(secret))
+        """Register more secret values, skipping those ``maskable`` refuses.
+
+        Each value is also registered as JSON spells it inside a string, since
+        JSON logs escape a quote, a backslash or a control character in it.
+        """
+        for secret in secrets:
+            spellings = {secret, json.dumps(secret, ensure_ascii=False)[1:-1]}
+            self._secrets.update(s for s in spellings if maskable(s))
 
     def redact(self, text: str) -> str:
         """Return ``text`` with every registered secret masked."""

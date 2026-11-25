@@ -121,6 +121,23 @@ def test_a_secret_is_redacted_wherever_it_enters_the_record(
     assert output.count(REDACTED) >= 4
 
 
+@pytest.mark.parametrize("fmt", list(LogFormat))
+def test_a_secret_json_escapes_is_redacted_too(
+    captured: tuple[io.StringIO, list[logging.Handler]], fmt: LogFormat
+) -> None:
+    stream, _ = captured
+    planted = 'sk-or-v1-quote"back\\slash\ttab'
+    configure_logging(make_settings(fmt, key=planted), stream)
+
+    logging.getLogger(TEST_LOGGER).warning("provider said %s", planted)
+
+    output = stream.getvalue()
+    assert planted not in output
+    assert json.dumps(planted)[1:-1] not in output
+    assert "quote" not in output
+    assert f"provider said {REDACTED}" in output
+
+
 def test_console_format_is_one_readable_line(
     captured: tuple[io.StringIO, list[logging.Handler]],
 ) -> None:
