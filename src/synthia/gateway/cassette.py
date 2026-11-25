@@ -22,9 +22,11 @@ import base64
 import hashlib
 import json
 from collections import defaultdict, deque
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast, override
+from urllib.parse import quote
 
 import httpx
 
@@ -79,9 +81,20 @@ def _canonical_body(content: bytes) -> bytes:
         return content
 
 
-def _key(request: httpx.Request) -> _Key:
-    digest = hashlib.sha256(_canonical_body(request.content)).hexdigest()
-    return _Key(request.method, _target(request.url), digest)
+def _address_spellings(secret: str) -> set[str]:
+    """Return the ways ``secret`` can appear in a request address.
+
+    httpx percent-encodes what a query or a path cannot hold as is, so a key
+    with ``+``, ``&`` or a non-ASCII letter is not in the address as given.
+    """
+    spellings = {
+        secret,
+        quote(secret, safe=""),
+        str(httpx.QueryParams({"k": secret}))[2:],
+    }
+    with suppress(httpx.InvalidURL):
+        spellings.add(httpx.URL(path="/" + secret).raw_path.decode("ascii")[1:])
+    return spellings
 
 
 def _target(url: httpx.URL) -> str:
@@ -158,7 +171,11 @@ class CassetteTransport(httpx.AsyncBaseTransport):
         # A body is masked as latin-1 text, which maps each byte to one
         # character and back, so each secret is held as its UTF-8 bytes read
         # the same way.
+        secrets = tuple(secrets)
         self._secrets = tuple(s.encode().decode(BYTE_TEXT) for s in secrets)
+        self._address_secrets = tuple(
+            {spelling for s in secrets for spelling in _address_spellings(s)}
+        )
         self._dropped = frozenset(dropped)
         self._recorded: list[JSON] = []
         self._queues: dict[_Key, deque[JSON]] = defaultdict(deque)
@@ -166,13 +183,16 @@ class CassetteTransport(httpx.AsyncBaseTransport):
             self._load()
 
     @classmethod
-    def replaying(cls, path: Path) -> CassetteTransport:
+    def replaying(cls, path: Path, secrets: Iterable[str] = ()) -> CassetteTransport:
         """Answer every request from ``path``, never from the network.
+
+        ``secrets`` are the values masked when recording, needed only when one
+        of them is part of a request's address.
 
         Raises:
             CassetteError: If the file is missing, unreadable or of another version.
         """
-        return cls(path, Mode.REPLAY)
+        return cls(path, Mode.REPLAY, secrets=secrets)
 
     @classmethod
     def recording(
@@ -184,7 +204,7 @@ class CassetteTransport(httpx.AsyncBaseTransport):
     ) -> CassetteTransport:
         """Send requests through ``inner`` and write the exchanges to ``path`` on close.
 
-        ``secrets`` are replaced in every recorded body. ``dropped`` names
+        ``secrets`` are replaced in every recorded address and body. ``dropped`` names
         top-level keys removed from a JSON body and from every JSON event of a
         stream, such as a local server's speed measurements.
         """
@@ -215,8 +235,18 @@ class CassetteTransport(httpx.AsyncBaseTransport):
             json.dump(document, file, indent=2, sort_keys=True, ensure_ascii=False)
             file.write("\n")
 
+    def _key(self, request: httpx.Request) -> _Key:
+        """Return what ``request`` is matched by, with the secrets masked.
+
+        A recording stores its address masked, so a live request is matched by
+        its masked address too.
+        """
+        digest = hashlib.sha256(_canonical_body(request.content)).hexdigest()
+        target = mask_secrets(_target(request.url), self._address_secrets)
+        return _Key(request.method, target, digest)
+
     def _replay(self, request: httpx.Request) -> httpx.Response:
-        key = _key(request)
+        key = self._key(request)
         queue = self._queues.get(key)
         if not queue:
             message = (
@@ -240,7 +270,7 @@ class CassetteTransport(httpx.AsyncBaseTransport):
         # kept, so replay never tries to decompress an already plain body.
         body = self._scrub(await live.aread())
         await live.aclose()
-        key = _key(request)
+        key = self._key(request)
         # The whole address is kept for the reader; matching uses the path.
         response: JSON = {
             "status": live.status_code,
@@ -251,7 +281,7 @@ class CassetteTransport(httpx.AsyncBaseTransport):
             {
                 "request": {
                     "method": key.method,
-                    "url": str(request.url),
+                    "url": mask_secrets(str(request.url), self._address_secrets),
                     "body_sha256": key.body_sha256,
                     "summary": self._scrub(_summary(request.content).encode()).decode(),
                 },

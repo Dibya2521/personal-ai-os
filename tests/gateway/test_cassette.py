@@ -1,6 +1,7 @@
 import gzip
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -68,6 +69,38 @@ async def test_a_recorded_body_masks_an_overlapping_key_and_keeps_other_bytes(
         response = await client.post(URL, json={})
 
     assert response.content == "café **********.".encode()
+
+
+@pytest.mark.parametrize(
+    "planted", [KEY, "sk-abc+def/ghi==", "sk-café-éé", "sk+key&x=1", "sk a?b#c"]
+)
+@pytest.mark.parametrize("place", ["query", "path"])
+async def test_a_key_in_the_address_is_masked_and_still_replays(
+    tmp_path: Path, planted: str, place: str
+) -> None:
+    path = tmp_path / "address.json"
+    base = "https://example.test/api/v1"
+    if place == "query":
+        url, params = f"{base}/models", {"key": planted}
+    else:
+        url, params = f"{base}/{quote(planted, safe='')}/models", {}
+    recorder = CassetteTransport.recording(path, live_server(), secrets=[planted])
+    async with httpx.AsyncClient(transport=recorder) as client:
+        sent = (await client.get(url, params=params)).request.url
+
+    replay = CassetteTransport.replaying(path, secrets=[planted])
+    async with httpx.AsyncClient(transport=replay) as client:
+        response = await client.get(url, params=params)
+    unknown = CassetteTransport.replaying(path, secrets=[planted])
+    async with httpx.AsyncClient(transport=unknown) as client:
+        with pytest.raises(CassetteError) as refused:
+            await client.get(url.replace("models", "other"), params=params)
+
+    stored = path.read_text(encoding="utf-8")
+    assert "sk" in str(sent)
+    assert "sk" not in stored
+    assert "sk" not in str(refused.value)
+    assert response.content == STREAM
 
 
 async def test_the_adapter_streams_the_same_answer_from_a_cassette(
