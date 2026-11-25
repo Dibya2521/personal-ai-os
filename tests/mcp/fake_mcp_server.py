@@ -10,7 +10,9 @@ Flags: ``--version V`` answers ``initialize`` with V; ``--garbage`` writes
 lines that are not messages first; ``--exit-at-start`` exits with code 2;
 ``--silent`` never answers; ``--pages`` lists the tools in two pages;
 ``--odd`` lists a page whose tools are not a list, then a page holding a
-non-object, a tool named with a space, and ``echo`` twice.
+non-object, a tool named with a space, and ``echo`` twice. ``--paging``
+``repeat`` answers every page with the same cursor, ``endless`` with a new
+one each time, and ``flood`` lists 1,001 tools on one page.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ NO_SUCH_METHOD = -32601
 EXIT_DIED = 3
 EXIT_AT_START = 2
 EXIT_NO_ANSWER = 4
+FLOOD_TOOLS = 1_001
 
 
 def send(message: Message) -> None:
@@ -73,6 +76,7 @@ class Server:
     def __init__(self, options: argparse.Namespace) -> None:
         self.options = options
         self.cancelled: list[object] = []
+        self.pages = 0
         self.tools: dict[str, Callable[[Message], Message | None]] = {
             "echo": lambda a: text(str(a["text"])),
             "add": lambda a: text(str(cast("float", a["a"]) + cast("float", a["b"]))),
@@ -99,6 +103,9 @@ class Server:
         return text(f"ping {pinged.get('result')} roots {roots['code']}")
 
     def page(self, cursor: object) -> Message:
+        self.pages += 1
+        if self.options.paging:
+            return self.unending_page()
         if self.options.odd:
             if cursor is None:
                 return {"tools": "not a list", "nextCursor": "odd-2"}
@@ -111,6 +118,14 @@ class Server:
         if cursor == "page-2":
             return {"tools": TOOLS[2:]}
         return {"tools": TOOLS[:2], "nextCursor": "page-2"}
+
+    def unending_page(self) -> Message:
+        pages: dict[str, Message] = {
+            "repeat": {"tools": TOOLS[:1], "nextCursor": "same"},
+            "endless": {"tools": TOOLS[:1], "nextCursor": f"page-{self.pages}"},
+            "flood": {"tools": [TOOLS[0]] * FLOOD_TOOLS},
+        }
+        return pages[self.options.paging]
 
     def answer(self, message: Message) -> Message | None:
         """Return the reply to a request, or None to send nothing."""
@@ -168,6 +183,7 @@ def main() -> None:
     parser.add_argument("--silent", action="store_true")
     parser.add_argument("--pages", action="store_true")
     parser.add_argument("--odd", action="store_true")
+    parser.add_argument("--paging", choices=["repeat", "endless", "flood"])
     options = parser.parse_args()
     if options.exit_at_start:
         raise SystemExit(EXIT_AT_START)

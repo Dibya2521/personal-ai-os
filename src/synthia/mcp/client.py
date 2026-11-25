@@ -48,6 +48,8 @@ SUPPORTED_VERSIONS: Final = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"}
 START_TIMEOUT_S: Final = 30.0
 STOP_TIMEOUT_S: Final = 5.0
 MAX_RESULT_CHARS: Final = 20_000
+MAX_TOOL_PAGES: Final = 50
+MAX_TOOLS: Final = 1_000
 SEPARATOR: Final = "__"
 _SERVER_NAME: Final = r"^[A-Za-z0-9-]{1,24}$"
 
@@ -264,10 +266,16 @@ class McpServer:
         self.tools = list(reversed(unique.values()))
 
     async def _listed(self) -> list[dict[str, object]]:
-        """Return every tool the server lists, following its pages."""
+        """Return every tool the server lists, following its pages.
+
+        Raises:
+            McpError: If a page cursor repeats, or the server lists more than
+                ``MAX_TOOL_PAGES`` pages or ``MAX_TOOLS`` tools.
+        """
         tools: list[dict[str, object]] = []
         cursor: object = None
-        while True:
+        seen: set[str] = set()
+        for _ in range(MAX_TOOL_PAGES):
             params: dict[str, object] = {} if cursor is None else {"cursor": cursor}
             page = await self.connection.request("tools/list", params)
             fields = cast("dict[str, object]", page) if isinstance(page, dict) else {}
@@ -278,9 +286,18 @@ class McpServer:
                     for t in cast("list[object]", listed)
                     if isinstance(t, dict)
                 )
+            if len(tools) > MAX_TOOLS:
+                message = f"lists more than {MAX_TOOLS} tools"
+                raise McpError(message)
             cursor = fields.get("nextCursor")
             if not isinstance(cursor, str):
                 return tools
+            if cursor in seen:
+                message = "repeats a tool page cursor"
+                raise McpError(message)
+            seen.add(cursor)
+        message = f"lists more than {MAX_TOOL_PAGES} pages of tools"
+        raise McpError(message)
 
     def _tool(self, listed: dict[str, object]) -> McpTool | None:
         """Return the listed tool, or None if no model would accept its name."""

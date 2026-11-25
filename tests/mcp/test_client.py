@@ -244,6 +244,23 @@ async def test_a_server_that_cannot_complete_the_handshake_is_refused(
         )
 
 
+@pytest.mark.parametrize(
+    ("paging", "reason"),
+    [
+        ("repeat", "^fake: repeats a tool page cursor$"),
+        ("endless", "^fake: lists more than 50 pages of tools$"),
+        ("flood", "^fake: lists more than 1000 tools$"),
+    ],
+)
+async def test_a_tool_listing_without_end_is_refused(
+    tmp_path: Path, paging: str, reason: str
+) -> None:
+    with pytest.raises(McpError, match=reason):
+        await McpServer.start(
+            "fake", fake("--paging", paging), tmp_path, start_timeout_s=10
+        )
+
+
 async def test_a_silent_server_is_stopped_after_the_start_timeout(
     tmp_path: Path,
 ) -> None:
