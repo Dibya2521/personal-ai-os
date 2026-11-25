@@ -6,6 +6,7 @@ import pytest
 
 from synthia.kernel.jsonrpc import (
     INTERNAL_ERROR,
+    INVALID_REQUEST,
     METHOD_NOT_FOUND,
     ConnectionClosedError,
     Method,
@@ -173,6 +174,74 @@ async def test_a_method_that_refuses_or_breaks_answers_with_an_error(
     ]
     assert "method failed while serving request 2" in caplog.text
     assert "a bug" not in json.dumps(wire.sent)
+
+
+async def test_a_result_json_cannot_spell_is_answered_with_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def not_json(_: Params) -> object:
+        return {"x": object()}
+
+    async def nan(_: Params) -> object:
+        return {"x": float("nan")}
+
+    wire = Wire(methods={"object": not_json, "nan": nan})
+    with caplog.at_level(logging.ERROR):
+        wire.answer({"id": 1, "method": "object"})
+        wire.answer({"id": 2, "method": "nan"})
+        await settled()
+
+    failure = {"code": INTERNAL_ERROR, "message": "internal error"}
+    assert wire.sent == [
+        {"jsonrpc": "2.0", "id": 1, "error": failure},
+        {"jsonrpc": "2.0", "id": 2, "error": failure},
+    ]
+    assert all(b"NaN" not in raw for raw in wire.raw)
+    assert "cannot encode the result of request 2" in caplog.text
+
+
+async def test_params_json_cannot_spell_are_refused_and_nothing_waits() -> None:
+    wire = Wire()
+
+    with pytest.raises(ValueError, match="JSON compliant"):
+        await asyncio.wait_for(
+            wire.peer.request("tools/call", {"x": float("inf")}), timeout=1
+        )
+
+    assert wire.sent == []
+    # The leak has no public trace, so the test reads the private table.
+    assert wire.peer._pending == {}  # noqa: SLF001 # pyright: ignore[reportPrivateUsage]
+
+
+async def test_a_request_id_in_use_is_refused_and_the_first_stays_cancellable() -> None:
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def slow(_: Params) -> object:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+        return None  # pragma: no cover
+
+    async def quick(_: Params) -> object:
+        return "quick"
+
+    wire = Wire(methods={"slow": slow, "quick": quick})
+    wire.answer({"id": 7, "method": "slow"})
+    await asyncio.wait_for(started.wait(), 1)
+    wire.answer({"id": 7, "method": "quick"})
+    await settled()
+    wire.peer.close("bye")
+
+    await asyncio.wait_for(stopped.wait(), 1)
+    assert wire.sent == [
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "error": {"code": INVALID_REQUEST, "message": "request id already in use"},
+        }
+    ]
 
 
 async def test_a_request_the_other_side_cancels_stops_and_gets_no_answer() -> None:

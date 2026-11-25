@@ -6,6 +6,7 @@ terminal. A line that does not start with ``/`` is something to say.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -255,9 +256,12 @@ def _persona(rest: str) -> Command:
     for pair in tail.split():
         trait, _, raw = pair.partition("=")
         try:
-            values[trait] = float(raw)
+            value = float(raw)
         except ValueError:
+            value = math.nan
+        if not math.isfinite(value):
             return Invalid(f"{pair!r} is not trait=number")
+        values[trait] = value
     if not values:
         return Invalid("/persona set needs at least one trait=number")
     return AdjustPersona(values)

@@ -22,6 +22,7 @@ from synthia.kernel.errors import SynthiaError
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
+INVALID_REQUEST: Final = -32600
 METHOD_NOT_FOUND: Final = -32601
 INTERNAL_ERROR: Final = -32603
 CANCELLED: Final = "notifications/cancelled"
@@ -97,14 +98,16 @@ class Peer:
         Raises:
             RpcError: If the other side answered with an error.
             ConnectionClosedError: If the other side went away first.
+            TypeError: If ``params`` holds a value that is not JSON.
+            ValueError: If ``params`` holds NaN, an infinity or itself.
         """
         if self._closed is not None:
             raise ConnectionClosedError(self._closed)
         request_id = next(self._ids)
         answer = asyncio.get_running_loop().create_future()
         self._pending[request_id] = answer
-        self._write({"id": request_id, "method": method, "params": params})
         try:
+            self._write({"id": request_id, "method": method, "params": params})
             return await answer
         except asyncio.CancelledError:
             self.notify(CANCELLED, {"requestId": request_id, "reason": "cancelled"})
@@ -130,8 +133,16 @@ class Peer:
             task.cancel()
 
     def _write(self, message: dict[str, object]) -> None:
+        """Send ``message`` while the connection is open.
+
+        Raises:
+            TypeError: If a value is not JSON.
+            ValueError: If a number is NaN or infinite, which JSON has no
+                spelling for, or a value contains itself.
+        """
         if self._closed is None:
-            self._send(json.dumps({"jsonrpc": _VERSION, **message}).encode())
+            document = {"jsonrpc": _VERSION, **message}
+            self._send(json.dumps(document, allow_nan=False).encode())
 
     def _serve(self, fields: dict[str, object]) -> None:
         request_id, method = fields["id"], fields["method"]
@@ -143,6 +154,11 @@ class Peer:
             self._write({"id": request_id, "result": {}})
         elif handler is None:
             error = {"code": METHOD_NOT_FOUND, "message": "method not supported"}
+            self._write({"id": request_id, "error": error})
+        elif request_id in self._serving:
+            # Serving it would leave the first request untracked, so closing
+            # the connection or a cancel could no longer stop it.
+            error = {"code": INVALID_REQUEST, "message": "request id already in use"}
             self._write({"id": request_id, "error": error})
         else:
             task = asyncio.get_running_loop().create_task(
@@ -164,7 +180,12 @@ class Peer:
             failure = {"code": INTERNAL_ERROR, "message": "internal error"}
             self._write({"id": request_id, "error": failure})
         else:
-            self._write({"id": request_id, "result": result})
+            try:
+                self._write({"id": request_id, "result": result})
+            except (TypeError, ValueError):
+                logger.exception("cannot encode the result of request %r", request_id)
+                failure = {"code": INTERNAL_ERROR, "message": "internal error"}
+                self._write({"id": request_id, "error": failure})
 
     def _hear(self, fields: dict[str, object]) -> None:
         method, params = fields["method"], _params(fields)

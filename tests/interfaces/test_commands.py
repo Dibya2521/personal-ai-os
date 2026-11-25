@@ -87,6 +87,8 @@ def test_each_command_parses(line: str, command: Command) -> None:
         ("/persona set", "at least one trait=number"),
         ("/persona set wit", "'wit' is not trait=number"),
         ("/persona set wit=high", "'wit=high' is not trait=number"),
+        ("/persona set wit=nan", "'wit=nan' is not trait=number"),
+        ("/persona set wit=-inf", "'wit=-inf' is not trait=number"),
         ("/image", "/image needs a path"),
         ('/image "cat.png is it asleep?', "no closing quote"),
         ('/image "" what?', "/image needs a path"),
