@@ -41,6 +41,10 @@ BACKUP_STAMP: Final = "%Y%m%dT%H%M%SZ"
 MAX_BACKUP_TRIES: Final = 100
 LEFT_AS_IT_IS: Final = "left as it is"
 SECRET_KEYS: Final = frozenset({"env", "headers"})
+REFORMATTED_NOTE: Final = (
+    "note: the rest of the file is written back as JSON with 2-space indents;"
+    " every other value stays the same"
+)
 HIDDEN: Final = "***"
 # cmd.exe re-parses the arguments of a batch file, quotes and % included.
 BATCH_SUFFIXES: Final = (".cmd", ".bat")
@@ -285,8 +289,13 @@ def _plan_desktop(path: Path, launch: ServerLaunch, *, uninstall: bool) -> Chang
         kept = servers | {SERVER_NAME: launch.entry()}
     new_config = config | {"mcpServers": kept}
     after = _json_text(path, new_config)
-    shown_before = "" if text is None else _json_text(path, _masked(config))
-    preview = _diff(path, text, shown_before, _json_text(path, _masked(new_config)))
+    shown_before = "" if text is None else _json_text(path, _shown(config))
+    # No context lines: a neighbouring server's args can hold a token.
+    preview = _diff(
+        path, text, shown_before, _json_text(path, _shown(new_config)), context=0
+    )
+    if text is not None and text != _json_text(path, config):
+        preview = f"{REFORMATTED_NOTE}\n{preview}"
     return FileChange(path, text, after, preview)
 
 
@@ -297,10 +306,28 @@ def _json_text(path: Path, value: object) -> str:
         InstallError: If it holds a number JSON cannot write, such as 1e400.
     """
     try:
-        return json.dumps(value, indent=2, allow_nan=False) + "\n"
+        text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     except ValueError:
         message = f"{path} holds a number too large for JSON; {LEFT_AS_IT_IS}"
         raise InstallError(message) from None
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        message = f"{path} holds text that is not valid Unicode; {LEFT_AS_IT_IS}"
+        raise InstallError(message) from None
+    return text
+
+
+def _shown(config: Mapping[str, object]) -> dict[str, object]:
+    """Return ``config`` as previewed: every value outside ``mcpServers`` hidden.
+
+    Adding ``mcpServers`` puts a comma after the key before it, so that key's
+    line is part of the diff whatever it holds.
+    """
+    return {
+        key: _masked(value) if key == "mcpServers" else HIDDEN
+        for key, value in config.items()
+    }
 
 
 def _masked(value: object, *, secret: bool = False) -> object:

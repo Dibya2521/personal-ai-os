@@ -536,12 +536,12 @@ def test_a_file_changed_after_it_was_shown_is_not_written(tmp_path: Path) -> Non
 def test_shown_is_a_diff_a_command_or_the_reason(tmp_path: Path) -> None:
     paths = paths_in(tmp_path)
     created = shown(desktop_plan(paths))
-    write(paths.desktop_config, b'{"theme": "dark"}')
+    write(paths.desktop_config, b'{\n  "theme": "dark"\n}\n')
     edited = shown(desktop_plan(paths))
 
     assert created.startswith("--- /dev/null\n")
     assert edited.startswith(f"--- {paths.desktop_config.resolve()}\n")
-    assert '-  "theme": "dark"\n+  "theme": "dark",\n' in edited
+    assert '-  "theme": "***"\n+  "theme": "***",\n' in edited
     assert shown(CommandChange((("claude", "mcp", "x y"),), tmp_path)) == (
         "will run:\nclaude mcp 'x y'"
     )
@@ -710,9 +710,57 @@ def test_desktop_diff_hides_other_servers_env_and_headers(tmp_path: Path) -> Non
 
     assert CANARY not in shown(change)
     assert '+    "synthia": {' in shown(change)
-    assert '"auth": "***"' in shown(change)
     written = json.loads(paths.desktop_config.read_text(encoding="utf-8"))
     assert written["mcpServers"]["other"] == other
+
+
+def test_desktop_diff_shows_no_neighbouring_args(tmp_path: Path) -> None:
+    paths = paths_in(tmp_path)
+    other = {"command": "gh-mcp", "args": ["--token", CANARY]}
+    write(paths.desktop_config, json.dumps({"mcpServers": {"other": other}}).encode())
+
+    change = desktop_plan(paths)
+
+    assert CANARY not in shown(change)
+    assert all(line[0] in "+-@" for line in shown(change).splitlines()[3:])
+
+
+def test_desktop_diff_hides_a_top_level_value_next_to_new_servers(
+    tmp_path: Path,
+) -> None:
+    paths = paths_in(tmp_path)
+    write(paths.desktop_config, json.dumps({"apiKey": CANARY}).encode())
+
+    change = desktop_plan(paths)
+
+    assert CANARY not in shown(change)
+    assert '+    "synthia": {' in shown(change)
+
+
+def test_a_desktop_config_that_is_not_unicode_is_refused_before_any_backup(
+    tmp_path: Path,
+) -> None:
+    paths = paths_in(tmp_path)
+    write(paths.desktop_config, b'{"t": "\\ud800", "mcpServers": {}}')
+
+    with pytest.raises(InstallError, match="not valid Unicode"):
+        desktop_plan(paths)
+    assert backups(paths.desktop_config.parent) == []
+
+
+def test_desktop_preview_says_when_the_file_is_reformatted(tmp_path: Path) -> None:
+    paths = paths_in(tmp_path)
+    config: dict[str, object] = {"theme": "café", "mcpServers": {}}
+    write(paths.desktop_config, json.dumps(config, indent=4).encode())
+
+    change = desktop_plan(paths)
+    apply(change, run=Runs(), now=NOW)
+    written = paths.desktop_config.read_text(encoding="utf-8")
+    again = desktop_plan(paths_in(tmp_path))
+
+    assert shown(change).startswith("note: the rest of the file is written back")
+    assert '"theme": "café"' in written
+    assert isinstance(again, NoChange)
 
 
 def test_codex_diff_shows_only_the_synthia_lines(tmp_path: Path) -> None:
