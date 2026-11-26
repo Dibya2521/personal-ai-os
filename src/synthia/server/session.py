@@ -91,6 +91,7 @@ NO_KNOWLEDGE_INDEX: Final = (
     "model; install one with `synthia models install`"
 )
 DEEP_CALL_ID_BYTES: Final = 8
+TURN_RUNNING: Final = "a turn is still running: wait for its answer, or stop it first"
 
 type PlanMark = Planned | PlanStepBegun | PlanAnswerBegun
 """Where a planned turn is: the plan made, a step begun, the answer begun."""
@@ -107,6 +108,14 @@ class NoKnowledgeError(GatewayError):
 
     A gateway error, so every client shows it as the turn's failure, as it
     shows a model that cannot answer; no model was asked.
+    """
+
+
+class TurnRunningError(GatewayError):
+    """A turn was asked of a chat while another turn of it runs.
+
+    A gateway error, so every client shows it as the turn's failure; no model
+    was asked and the running turn goes on.
     """
 
 
@@ -402,9 +411,13 @@ class ChatSession:
         :attr:`turning` is true until the turn ends, however it ends.
 
         Raises:
+            TurnRunningError: If a turn of this chat is running, since each
+                turn writes the history back from where it began.
             NoKnowledgeError: If ``deep`` and there is no knowledge to search.
             GatewayError: If the answer failed; the history is unchanged.
         """
+        if self.turning:
+            raise TurnRunningError(TURN_RUNNING)
         searching = self._deep_search() if deep else None
         self._turns += 1
         try:

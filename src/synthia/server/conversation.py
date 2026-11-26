@@ -19,7 +19,7 @@ from synthia.gateway.providers import REMOTE_KEY_HINT
 from synthia.kernel.consent import ConsentError, Provider, Scope
 from synthia.memory.store import FactKind
 from synthia.persona.model import PersonaError
-from synthia.server.session import load_image
+from synthia.server.session import TURN_RUNNING, load_image
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -40,7 +40,6 @@ NO_MEMORY: Final = "nothing is remembered in this conversation"
 ALREADY_TALKING: Final = (
     "this conversation has turns already; resume from a new chat: synthia chat --resume"
 )
-TURN_RUNNING: Final = "a turn is still running: wait for its answer, or stop it first"
 RESUMED_PRIVATE: Final = "the resumed conversation read private text"
 REMOTE_ON_PRIVATE: Final = "remote: on, turns may leave this machine, private text too"
 PRIVATE_NEEDS_LOCAL: Final = (

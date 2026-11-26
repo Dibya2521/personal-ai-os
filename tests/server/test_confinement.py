@@ -20,11 +20,10 @@ from synthia.server.conversation import (
     ALREADY_TALKING,
     PRIVATE_NEEDS_LOCAL,
     RESUMED_PRIVATE,
-    TURN_RUNNING,
     Conversation,
 )
 from synthia.server.daemon import run_daemon
-from synthia.server.session import ChatSession, LastRoute, TurnReport
+from synthia.server.session import TURN_RUNNING, ChatSession, LastRoute, TurnReport
 from tests.agent.scripted import Scripted, calls, says
 from tests.consenting import OPENROUTER, consented, grant
 from tests.gateway.test_confinement import READ_NOTE, private_reader

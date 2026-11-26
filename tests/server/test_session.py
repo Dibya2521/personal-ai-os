@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
@@ -6,7 +7,7 @@ from typing import NoReturn
 
 import pytest
 
-from synthia.gateway.errors import ProviderError
+from synthia.gateway.errors import GatewayError, ProviderError
 from synthia.gateway.router import Route, RouteDecided, RouteReason
 from synthia.gateway.types import (
     ChatChunk,
@@ -26,6 +27,7 @@ from synthia.persona.library import PersonaLibrary
 from synthia.persona.model import PersonaError
 from synthia.server.session import (
     MAX_IMAGE_BYTES,
+    TURN_RUNNING,
     ChatSession,
     ImageError,
     LastRoute,
@@ -34,6 +36,7 @@ from synthia.server.session import (
 )
 from tests.memory.test_hybrid import MONDAY, remember
 from tests.retrieval.toy import Network, embedder
+from tests.timing import HANG_TIMEOUT_S
 
 INFO = ModelInfo("fake", 1000, vision=True, tools=False)
 
@@ -194,6 +197,46 @@ async def test_an_interrupted_turn_leaves_no_trace_in_the_history(
     await turn.aclose()
 
     assert chat.history == []
+
+
+class Held(Echo):
+    """Echo, but the first answer waits until it is let go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding = asyncio.Event()
+        self.let_go = asyncio.Event()
+        self._streams = 0
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatChunk]:
+        self._streams += 1
+        if self._streams == 1:
+            self.holding.set()
+            await self.let_go.wait()
+        async for chunk in super().stream(request):
+            yield chunk
+
+
+async def test_a_turn_asked_while_one_runs_is_refused_and_the_first_is_kept(
+    library: PersonaLibrary,
+) -> None:
+    model = Held()
+    chat = session(library, model)
+    first = asyncio.create_task(run(chat, "first"))
+    await asyncio.wait_for(model.holding.wait(), HANG_TIMEOUT_S)
+
+    refused = ""
+    try:
+        await asyncio.wait_for(run(chat, "second"), HANG_TIMEOUT_S)
+    except GatewayError as error:
+        refused = str(error)
+    model.let_go.set()
+    answered, _ = await asyncio.wait_for(first, HANG_TIMEOUT_S)
+
+    assert refused == TURN_RUNNING
+    assert answered == "you said: first"
+    assert [m.text for m in chat.history] == ["first", "you said: first"]
+    assert (chat.drop_last(), chat.drop_last()) == (True, False)
 
 
 async def test_an_answer_without_a_finish_is_shown_but_not_kept_or_reported(

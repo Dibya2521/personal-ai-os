@@ -37,6 +37,7 @@ from synthia.server.conversation import NO_REMOTE
 from synthia.server.daemon import run_daemon, serve
 from synthia.server.discovery import DAEMON_FILE, DaemonInfo, read_info
 from synthia.server.host import Host, open_learning, publish_route
+from synthia.server.session import TURN_RUNNING
 from tests.agent.scripted import Scripted, calls, says
 from tests.gateway.test_confinement import private_reader
 from tests.interfaces.test_chat import KEY
@@ -294,6 +295,41 @@ async def test_a_client_that_goes_away_mid_question_never_gets_the_call_run(
         await asyncio.sleep(0.2)
 
     assert ran == []
+
+
+async def test_a_turn_asked_while_one_runs_is_refused_with_the_reason(
+    tmp_path: Path,
+) -> None:
+    ran: list[str] = []
+    waiting = asyncio.Event()
+    let_go = asyncio.Event()
+
+    async def approve(_: Params) -> object:
+        waiting.set()
+        await let_go.wait()
+        return True
+
+    model = Local(calls(("edit", '{"text": "x"}')), says("done"))
+    tools = Toolbox([edit_tool(ran)])
+    async with (
+        daemon(tmp_path, model, tools) as info,
+        client(info, {"approve": approve}) as talk,
+    ):
+        first = asyncio.create_task(talk.call("turn", {"text": "edit it"}))
+        await asyncio.wait_for(waiting.wait(), HANG_TIMEOUT_S)
+        try:
+            with pytest.raises(RpcError) as refused:
+                await talk.call("turn", {"text": "and again"})
+        finally:
+            let_go.set()
+        report = await first
+
+    assert (refused.value.code, str(refused.value)) == (
+        ANSWER_FAILED,
+        f"no answer: {TURN_RUNNING}",
+    )
+    assert isinstance(report, dict)
+    assert ran == ["x"]
 
 
 async def test_each_client_has_its_own_conversation(tmp_path: Path) -> None:
