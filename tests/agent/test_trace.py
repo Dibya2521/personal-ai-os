@@ -22,6 +22,9 @@ from synthia.gateway.errors import ProviderError
 from synthia.gateway.protocol import ChatModel
 from synthia.gateway.router import Route, RouteDecided, RouteReason
 from synthia.gateway.types import ChatChunk, ChatRequest, ModelInfo, Reasoning
+from synthia.memory.hybrid import Recall
+from synthia.memory.remembering import Remembering
+from synthia.memory.store import MemoryStore
 from synthia.persona.library import PersonaLibrary
 from synthia.server.session import ChatSession
 from tests.agent.scripted import Scripted, calls, says
@@ -226,6 +229,38 @@ class Failing:
         yield ChatChunk(text="half")
         message = "the provider broke"
         raise ProviderError(message)
+
+
+async def test_a_private_turn_is_not_traced_and_the_next_one_is(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "s.jsonl"
+    memory = Remembering(Recall(MemoryStore(tmp_path / "memory.db")))
+    model = Scripted(
+        calls(("note", '{"text": "my bank PIN is 4321"}')), says("Noted."), says("Hi.")
+    )
+    session = ChatSession(
+        model,
+        PersonaLibrary(),
+        "synthia",
+        tools=Toolbox([note_tool([])]),
+        trace=Trace(path, at),
+        memory=memory,
+    )
+
+    memory.private = True
+    await drain(session, "note my bank PIN is 4321")
+    memory.private = False
+    await drain(session, "hello")
+
+    assert "4321" not in path.read_text(encoding="utf-8")
+    records = dumps(path)
+    assert [(r["turn"], r["kind"]) for r in records] == [
+        (1, "turn"),
+        (1, "model"),
+        (1, "finished"),
+    ]
+    assert records[0]["question"] == {"text": "hello", "chars": 5}
 
 
 async def test_a_failed_turn_is_recorded_with_its_reason_and_still_raises(

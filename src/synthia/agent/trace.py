@@ -2,7 +2,8 @@
 
 A chat writes one file per session under ``<home>/traces``, named by the time
 it started, so ``synthia trace`` can show afterwards which tools ran, with what,
-what came back, and where each model step was sent. The daemon writes one
+what came back, and where each model step was sent. A turn asked in private
+mode is not traced, as it is not remembered. The daemon writes one
 too, for the services it supervises (when each started, ended and was
 restarted), for each consolidation of the facts it holds, and for each pass
 of the knowledge index over the person's folders. Texts are cut to

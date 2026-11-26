@@ -232,8 +232,9 @@ class ChatSession:
         ``routes`` is the recorder the router publishes to, so each turn's
         report can say where the turn went. ``tools`` are what the model may
         call; a call that needs approval is put to ``approver``. ``trace``
-        records every step of every turn, including turns that fail;
-        ``memory`` keeps each finished turn. Turns that no longer fit in the
+        records every step of every turn, including turns that fail, except
+        a turn asked while ``memory`` is private; ``memory`` keeps each
+        finished turn. Turns that no longer fit in the
         model's window leave it, and ``summarizer`` folds them into a summary
         the model keeps seeing; without one they are only dropped. ``limits``
         bound each turn's run; a chat's has no deadline.
@@ -553,7 +554,7 @@ class ChatSession:
             if searching is None
             else self._searched_first(searching, request, text, answer)
         )
-        if self._trace is None:
+        if self._trace is None or (self.memory is not None and self.memory.private):
             return run
         self._trace.begin(
             text, self.persona.name, self.reasoning, use_remote=self.may_leave
