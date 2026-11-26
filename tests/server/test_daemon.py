@@ -32,6 +32,7 @@ from synthia.server.api import (
     NO_LEARNING,
     NOT_LEARNING,
 )
+from synthia.server.app import authorised
 from synthia.server.conversation import NO_REMOTE
 from synthia.server.daemon import run_daemon, serve
 from synthia.server.discovery import DAEMON_FILE, DaemonInfo, read_info
@@ -159,6 +160,23 @@ async def test_health_answers_anyone_and_the_file_says_where(tmp_path: Path) -> 
     assert answer.json() == {"status": "up"}
     assert docs.status_code == httpx.codes.NOT_FOUND
     assert (info.version, len(info.token) > 30) == (__version__, True)
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("Bearer token-1", True),
+        ("Bearer token-2", False),
+        # Header bytes 0x80 and up arrive decoded as Latin-1 characters.
+        (b"Bearer caf\xc3\xa9".decode("latin-1"), False),
+        ("Bearer €", False),
+        (None, False),
+    ],
+)
+def test_the_bearer_check_answers_for_any_header(
+    header: str | None, *, expected: bool
+) -> None:
+    assert authorised(header, "token-1") is expected
 
 
 @pytest.mark.parametrize(

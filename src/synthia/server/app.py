@@ -28,8 +28,14 @@ BEARER: Final = "Bearer "
 
 
 def authorised(header: str | None, token: str) -> bool:
-    """Return whether ``header`` carries ``token``."""
-    return header is not None and secrets.compare_digest(header, BEARER + token)
+    """Return whether ``header`` carries ``token``.
+
+    Compared as bytes: ``compare_digest`` raises on a ``str`` with non-ASCII
+    characters, and any header byte from 0x80 up decodes to one.
+    """
+    return header is not None and secrets.compare_digest(
+        header.encode(), (BEARER + token).encode()
+    )
 
 
 def create_app(host: Host, token: str, on_stop: Callable[[], None]) -> FastAPI:
