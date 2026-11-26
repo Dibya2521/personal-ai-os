@@ -666,12 +666,9 @@ class Served:
     async def _answer(self, asked: TurnParams) -> object:
         # This handler runs in its own task, so the setting is this turn's alone.
         CURRENT_ROUTES.set(self.conversation.session.routes)
-        try:
-            turn = self.conversation.turn(
-                asked.text, images=asked.images, plan=asked.plan, deep=asked.deep
-            )
-        except ImageError as error:
-            raise RpcError(IMAGE_REFUSED, str(error)) from None
+        turn = self.conversation.turn(
+            asked.text, images=asked.images, plan=asked.plan, deep=asked.deep
+        )
         report: TurnReport | None = None
         try:
             async with aclosing(turn) as steps:
@@ -680,6 +677,8 @@ class Served:
                         report = step
                     else:
                         self._tell(step)
+        except ImageError as error:
+            raise RpcError(IMAGE_REFUSED, str(error)) from None
         except GatewayError as error:
             raise RpcError(ANSWER_FAILED, f"no answer: {error}") from None
         return None if report is None else report_of(report)

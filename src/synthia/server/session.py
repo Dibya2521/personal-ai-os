@@ -13,6 +13,7 @@ import contextvars
 import dataclasses
 import json
 import logging
+import os
 import secrets
 import time
 from contextlib import aclosing
@@ -133,14 +134,17 @@ def load_image(path: Path) -> ImagePart:
         message = f"{path} is on a network share or device; copy it to this machine"
         raise ImageError(message)
     try:
-        size = path.stat().st_size
+        with path.open("rb") as file:
+            size = os.fstat(file.fileno()).st_size
+            data = file.read(MAX_IMAGE_BYTES + 1)
     except OSError as error:
         message = f"cannot read {path}: {error.strerror}"
         raise ImageError(message) from error
-    if size > MAX_IMAGE_BYTES:
-        message = f"{path.name} is {size / 2**20:.1f} MB; the limit is 20 MB"
+    if len(data) > MAX_IMAGE_BYTES:
+        shown = max(size, len(data))
+        message = f"{path.name} is {shown / 2**20:.1f} MB; the limit is 20 MB"
         raise ImageError(message)
-    return ImagePart(path.read_bytes(), media_type)
+    return ImagePart(data, media_type)
 
 
 class LastRoute:

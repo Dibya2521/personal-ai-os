@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -191,7 +192,7 @@ class Conversation:
         """Return the name of the persona answering."""
         return self.session.persona.name
 
-    def turn(
+    async def turn(
         self,
         text: str,
         *,
@@ -202,10 +203,16 @@ class Conversation:
         """Yield the answer as it streams, tool calls, plan marks, then the report.
 
         Raises:
-            ImageError: If an image is missing, of the wrong kind or too large.
+            ImageError: When the turn starts, if an image is missing, of the
+                wrong kind or too large.
         """
-        loaded = [load_image(path) for path in images]
-        return self.session.turn(text, *loaded, plan=plan, deep=deep)
+        # Up to 20 MB read, maybe from a drive mapped to a share: off the loop.
+        loaded = [await asyncio.to_thread(load_image, path) for path in images]
+        async with aclosing(
+            self.session.turn(text, *loaded, plan=plan, deep=deep)
+        ) as steps:
+            async for step in steps:
+                yield step
 
     async def think(self, level: Reasoning | None) -> Reply:
         """Set how much each answer may think, or with None say what it is."""

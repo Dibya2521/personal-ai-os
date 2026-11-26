@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import threading
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,7 +18,7 @@ from synthia.agent.tools import Effect, FunctionTool, Reach, Toolbox
 from synthia.agent.trace import TRACES, read_trace, sessions
 from synthia.gateway.assemble import build_gateway
 from synthia.gateway.errors import ProviderError
-from synthia.gateway.types import ChatChunk, ChatRequest
+from synthia.gateway.types import ChatChunk, ChatRequest, ImagePart
 from synthia.kernel.bus import Event
 from synthia.kernel.config import Settings
 from synthia.kernel.jsonrpc import Method, Notice, Params, Peer, RpcError
@@ -25,6 +26,7 @@ from synthia.kernel.supervisor import ServiceEvent, ServiceStarted
 from synthia.memory.hybrid import Recall
 from synthia.memory.store import MEMORY_FILE, MemoryStore
 from synthia.persona.library import PersonaLibrary
+from synthia.server import conversation
 from synthia.server.api import (
     ANSWER_FAILED,
     IMAGE_REFUSED,
@@ -37,7 +39,7 @@ from synthia.server.conversation import NO_REMOTE
 from synthia.server.daemon import run_daemon, serve
 from synthia.server.discovery import DAEMON_FILE, DaemonInfo, read_info
 from synthia.server.host import Host, open_learning, publish_route
-from synthia.server.session import TURN_RUNNING
+from synthia.server.session import TURN_RUNNING, load_image
 from tests.agent.scripted import Scripted, calls, says
 from tests.gateway.test_confinement import private_reader
 from tests.interfaces.test_chat import KEY
@@ -430,6 +432,25 @@ async def test_an_image_that_cannot_be_sent_is_refused_with_its_own_code(
             await talk.call("turn", {"text": "see", "images": [missing]})
 
     assert refused.value.code == IMAGE_REFUSED
+
+
+async def test_an_image_is_read_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "cat.png"
+    image.write_bytes(b"\x89PNG")
+    readers: list[bool] = []
+
+    def recorded(path: Path) -> ImagePart:
+        readers.append(threading.current_thread() is threading.main_thread())
+        return load_image(path)
+
+    monkeypatch.setattr(conversation, "load_image", recorded)
+    async with daemon(tmp_path, Local(says("A cat."))) as info, client(info) as talk:
+        with pytest.raises(RpcError, match="the local model cannot take images"):
+            await talk.call("turn", {"text": "see", "images": [str(image)]})
+
+    assert readers == [False]
 
 
 async def test_a_failed_answer_is_an_error_with_the_reason(tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import tracemalloc
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -366,6 +367,38 @@ def test_images_that_cannot_be_sent_are_refused_before_any_request(
         load_image(tmp_path / "absent.png")
     with pytest.raises(ImageError, match="the limit is 20 MB"):
         load_image(huge)
+
+
+def test_an_image_that_grew_after_its_size_was_read_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grown = tmp_path / "grown.png"
+    with grown.open("wb") as file:
+        file.truncate(3 * MAX_IMAGE_BYTES)
+    stat, fstat = Path.stat, os.fstat
+
+    def small(result: os.stat_result) -> os.stat_result:
+        fields = list(result)
+        fields[6] = 1
+        return os.stat_result(fields)
+
+    def path_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        return small(stat(path, follow_symlinks=follow_symlinks))
+
+    def handle_stat(fd: int) -> os.stat_result:
+        return small(fstat(fd))
+
+    monkeypatch.setattr(Path, "stat", path_stat)
+    monkeypatch.setattr(os, "fstat", handle_stat)
+    tracemalloc.start()
+    try:
+        with pytest.raises(ImageError, match="the limit is 20 MB"):
+            load_image(grown)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 2 * MAX_IMAGE_BYTES
 
 
 @pytest.mark.skipif(os.name != "nt", reason="network drives are a Windows spelling")
