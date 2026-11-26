@@ -514,9 +514,10 @@ async def test_a_folder_swapped_for_a_link_after_the_walk_is_not_read(
         swapped = True
         (root / "pkg").rename(tmp_path / "pkg-walked")
         if link == "junction":
-            import _winapi  # noqa: PLC0415 - Windows only
+            if sys.platform == "win32":
+                import _winapi  # noqa: PLC0415 - Windows only
 
-            _winapi.CreateJunction(str(outside), str(root / "pkg"))
+                _winapi.CreateJunction(str(outside), str(root / "pkg"))
         else:
             try:
                 (root / "pkg").symlink_to(outside, target_is_directory=True)

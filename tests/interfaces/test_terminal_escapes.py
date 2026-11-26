@@ -97,7 +97,7 @@ def test_a_command_line_error_from_a_provider_is_shown_escaped(
     result = CliRunner().invoke(app, ["memory", "consolidate"])
 
     assert ESC not in result.output
-    assert result.stderr.endswith(f"\nerror: HTTP 500: oops{CLIPBOARD_SHOWN}\n")
+    assert result.stderr.splitlines()[-1] == f"error: HTTP 500: oops{CLIPBOARD_SHOWN}"
 
 
 def test_a_trace_line_full_of_controls_stays_within_one_line() -> None:
