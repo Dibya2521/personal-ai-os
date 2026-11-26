@@ -30,6 +30,7 @@ from pydantic import Field
 
 from synthia import __version__
 from synthia.agent.tools import Effect, FunctionTool, Reach, ToolError
+from synthia.tools.encodings import WEB_ENCODINGS
 
 FETCH_TIMEOUT_S: Final = 20.0
 MAX_FETCH_BYTES: Final = 2_000_000
@@ -38,6 +39,7 @@ MAX_ERROR_CHARS: Final = 2000
 MAX_URL_CHARS: Final = 2000
 MAX_REDIRECTS: Final = 5
 LOCALHOST: Final = "localhost"
+UTF_8: Final = "utf-8"
 SCHEMES: Final = frozenset({"http", "https"})
 _TEXT_TYPES: Final = frozenset(
     {"application/json", "application/xml", "application/javascript"}
@@ -86,6 +88,15 @@ _RAW_TEXT: Final = MappingProxyType(
     {
         name: re.compile(rf"</{name}(?=[\s/>]|\Z)", re.IGNORECASE | re.ASCII)
         for name in ("script", "style")
+    }
+)
+# Title and textarea content is text with references, never markup, up to the
+# element's own end tag: "<title><br></title>" shows "<br>" (HTML standard,
+# RCDATA; Python's parser reads it so from 3.14).
+_RCDATA: Final = MappingProxyType(
+    {
+        name: re.compile(rf"</{name}(?=[\s/>]|\Z)", re.IGNORECASE | re.ASCII)
+        for name in ("title", "textarea")
     }
 )
 
@@ -161,7 +172,14 @@ def _after_tag(html: str, tag: _Tag, hidden: int, parts: list[str]) -> tuple[int
     if tag.name not in _HIDDEN:
         if tag.name in _BLOCKS:
             parts.append("\n\n" if tag.self_closing else "\n")
-        return hidden, tag.after
+        rcdata = None if tag.closing else _RCDATA.get(tag.name)
+        if rcdata is None:
+            return hidden, tag.after
+        end = rcdata.search(html, tag.after)
+        stop = len(html) if end is None else end.start()
+        if not hidden:
+            parts.append(_unescaped(html[tag.after : stop]))
+        return hidden, stop
     if tag.closing:
         return max(0, hidden - 1), tag.after
     if tag.self_closing:
@@ -339,7 +357,7 @@ def _describe(response: httpx.Response, body: bytes) -> str:
     url, status = response.url, response.status_code
     content_type = response.headers.get("content-type", "")
     whole = len(body) <= MAX_FETCH_BYTES
-    text = _decoded(body[:MAX_FETCH_BYTES], response.encoding or "utf-8")
+    text = _decoded(body[:MAX_FETCH_BYTES], response.charset_encoding)
     if "html" in content_type.lower():
         text = visible_text(text)
     if status >= httpx.codes.BAD_REQUEST:
@@ -358,11 +376,9 @@ def _describe(response: httpx.Response, body: bytes) -> str:
     return f"{head}{text[:MAX_TEXT_CHARS]}\n[cut: {note}]"
 
 
-def _decoded(body: bytes, charset: str) -> str:
-    # httpx gives the declared charset, or UTF-8 when it is missing or unknown.
-    # A charset it knows may still not decode text (rot13, zlib, idna, punycode):
-    # that page is read as UTF-8 too.
-    try:
-        return body.decode(charset, "replace")
-    except (LookupError, UnicodeError):
-        return body.decode("utf-8", "replace")
+def _decoded(body: bytes, charset: str | None) -> str:
+    # Only the labels the web defines: Python also knows rot13, zlib, punycode,
+    # utf-7 and unicode_escape, which raise, or decode differently by version,
+    # or turn plain text into invisible characters.
+    label = "" if charset is None else charset.strip().lower()
+    return body.decode(WEB_ENCODINGS.get(label, UTF_8), "replace")

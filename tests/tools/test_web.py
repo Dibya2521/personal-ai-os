@@ -128,7 +128,9 @@ def reference_text(page: str) -> str:
 
 HIDDEN = frozenset({"script", "style", "noscript", "template", "svg"})
 BLOCKS = frozenset({"p", "div", "br", "li", "title", "h1", "pre"})
-ELEMENTS = ("p", "div", "span", "b", "li", "title", "h1", "svg", "noscript")
+# No title: its content is text, not markup, which Python's parser reads only
+# from 3.14; test_title_and_textarea_hold_text_not_markup covers it instead.
+ELEMENTS = ("p", "div", "span", "b", "li", "h1", "svg", "noscript")
 words = st.text(alphabet="ab \n&<>\"'", max_size=8).map(escape)
 attributes = st.lists(
     st.tuples(
@@ -155,6 +157,20 @@ pages = st.recursive(
     ).map(lambda parts: f"<{parts[0]}{parts[1]}>{''.join(parts[2])}</{parts[0]}>"),
     max_leaves=12,
 )
+
+
+@pytest.mark.parametrize(
+    ("page", "text"),
+    [
+        ("<title><br></title><p>a</p>", "<br>\na"),
+        ("<title>a <b>x</b> &amp; y</title>", "a <b>x</b> & y"),
+        ("<TEXTAREA>1 < 2</textarea >after", "1 < 2after"),
+        ("<title>never closed <p>x", "never closed <p>x"),
+        ("<script><title>hidden</title></script>shown", "shown"),
+    ],
+)
+def test_title_and_textarea_hold_text_not_markup(page: str, text: str) -> None:
+    assert visible_text(page) == text
 
 
 @given(st.lists(pages, max_size=4).map("".join))
@@ -285,16 +301,39 @@ async def test_json_is_returned_as_it_came() -> None:
     )
 
 
-@pytest.mark.parametrize("charset", ["rot13", "zlib", "idna", "punycode", "undefined"])
-async def test_a_charset_that_cannot_decode_text_is_read_as_utf_8(charset: str) -> None:
+def page_in(charset: str, body: bytes) -> object:
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(
-            200,
-            headers={"content-type": f"text/html; charset={charset}"},
-            content="<p>café</p>".encode(),
+            200, headers={"content-type": f"text/html; charset={charset}"}, content=body
         )
 
-    assert (await fetched(handler)).endswith("\n\ncafé")
+    return handler
+
+
+@pytest.mark.parametrize(
+    "charset",
+    ["rot13", "zlib", "idna", "punycode", "undefined", "utf-7", "unicode_escape"],
+)
+async def test_a_charset_the_web_does_not_define_is_read_as_utf_8(charset: str) -> None:
+    page = page_in(charset, "<p>café +ADw- \\u200b</p>".encode())
+
+    assert (await fetched(page)).endswith("\n\ncafé +ADw- \\u200b")
+
+
+@pytest.mark.parametrize(
+    ("charset", "body", "text"),
+    [
+        ("latin1", b"\x93quoted\x94", "\u201cquoted\u201d"),
+        ("ASCII", b"\x80", "\u20ac"),
+        ("gb2312", "\u9f98".encode("gbk"), "\u9f98"),
+        (" Shift_JIS ", "\u65e5\u672c".encode("shift_jis"), "\u65e5\u672c"),
+    ],
+    ids=["latin1-is-windows-1252", "ascii-is-windows-1252", "gb2312-is-gbk", "spaces"],
+)
+async def test_a_charset_is_read_as_the_web_defines_its_label(
+    charset: str, body: bytes, text: str
+) -> None:
+    assert (await fetched(page_in(charset, body))).endswith(f"\n\n{text}")
 
 
 async def test_redirects_are_followed_and_the_final_address_named() -> None:
