@@ -9,13 +9,19 @@ from synthia.knowledge.retrieve import Side, Variant
 from synthia.knowledge.text import Format, Outline, Text, UnreadableError, format_of
 from tests.knowledge.checks import WORDS
 from tests.knowledge.corpus import citations, opened
-from tests.knowledge.pdfs import encrypted, pdf_of, slow_pdf
+from tests.knowledge.pdfs import encrypted, inflating_pdf, pdf_of, slow_pdf
 from tests.knowledge.test_index import indexed
 
 PATH = PurePosixPath("papers/report.pdf")
 SCANNED = "(scanned or images only)"
 # About 10 s of pypdf CPU here: 5x the 2 s limit, and done well inside 2 minutes.
 SLOW_DRAWS = 20
+# One 70 MB stream, under pypdf's 75 MB cap on an inflated stream: past a
+# 64 MiB limit as soon as it is inflated (22.8 s here under load, start-up
+# included), far from the 90 s time limit.
+INFLATED_BYTES = 70_000_000
+LOW_MEMORY_LIMIT = 64 * 2**20
+HEAVY_TIME_LIMIT_S = 90.0
 
 
 def pdf_format() -> Format:
@@ -101,6 +107,24 @@ def test_a_pdf_that_takes_too_long_is_not_read() -> None:
         UnreadableError, match=r"^not read: text extraction ran over 2 s$"
     ):
         pdf_text(slow_pdf(SLOW_DRAWS), time_limit_s=2)
+
+
+def test_a_pdf_that_needs_more_memory_than_the_limit_is_not_read() -> None:
+    with pytest.raises(
+        UnreadableError,
+        match=r"^not read: text extraction needed over 64 MiB$",
+    ):
+        pdf_text(
+            inflating_pdf(INFLATED_BYTES),
+            memory_limit_bytes=LOW_MEMORY_LIMIT,
+            time_limit_s=HEAVY_TIME_LIMIT_S,
+        )
+
+
+def test_a_small_pdf_reads_under_the_same_low_memory_limit() -> None:
+    text = pdf_text(pdf_of([["fine"]]), memory_limit_bytes=LOW_MEMORY_LIMIT)
+
+    assert text.pages == (("fine",),)
 
 
 def test_text_beyond_ascii_crosses_from_the_child_unchanged() -> None:

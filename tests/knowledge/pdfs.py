@@ -80,6 +80,29 @@ def slow_pdf(draws: int) -> bytes:
     )
 
 
+def inflating_pdf(size: int) -> bytes:
+    """Return a one-page PDF whose page inflates to ``size`` bytes in one piece.
+
+    The page draws one letter, then ``size`` spaces, compressed to about a
+    thousandth; pypdf inflates the whole stream before it reads any of it.
+    """
+    page = zlib.compress(b"BT /F1 12 Tf (a) Tj ET " + b" " * size, 9)
+    return _written(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+            f"<< /Length {len(page)} /Filter /FlateDecode >>\nstream\n".encode()
+            + page
+            + b"\nendstream",
+            (
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+                b" /Resources << /Font << /F1 5 0 R >> >> /Contents 3 0 R >>"
+            ),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+    )
+
+
 def _written(objects: Sequence[bytes]) -> bytes:
     out = bytearray(b"%PDF-1.4\n")
     offsets: list[int] = []
