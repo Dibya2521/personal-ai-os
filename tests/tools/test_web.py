@@ -1,5 +1,7 @@
 import asyncio
+import ipaddress
 import json
+import socket
 import time
 from html import escape
 from html.parser import HTMLParser
@@ -18,7 +20,6 @@ from synthia.tools.web import (
     MAX_TEXT_CHARS,
     Resolver,
     fetch_tool,
-    host_addresses,
     is_text,
     visible_text,
 )
@@ -34,14 +35,20 @@ PAGE = (
 )
 
 
-async def fetched(
-    handler: object,
-    url: str = "https://example.org/kettle",
-    resolve: Resolver = host_addresses,
-    **options: float,
-) -> str:
-    tool = fetch_tool(httpx.MockTransport(handler), resolve=resolve, **options)  # type: ignore[arg-type]
-    return await tool.run(json.dumps({"url": url}))
+PUBLIC = "93.184.215.14"
+
+
+def resolving(table: dict[str, list[str]]) -> Resolver:
+    """Resolve each host by ``table``, an IP address to itself, any other to PUBLIC."""
+
+    async def resolve(host: str) -> list[str]:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return table.get(host, [PUBLIC])
+        return [host]
+
+    return resolve
 
 
 def resolving_to(*addresses: str) -> Resolver:
@@ -50,6 +57,20 @@ def resolving_to(*addresses: str) -> Resolver:
         return list(addresses)
 
     return resolve
+
+
+async def fetched(
+    handler: object,
+    url: str = "https://example.org/kettle",
+    resolve: Resolver | None = None,
+    **options: float,
+) -> str:
+    tool = fetch_tool(
+        httpx.MockTransport(handler),  # type: ignore[arg-type]
+        resolve=resolving({}) if resolve is None else resolve,
+        **options,
+    )
+    return await tool.run(json.dumps({"url": url}))
 
 
 def redirecting_to(location: str, sent: list[str]) -> object:
@@ -316,10 +337,69 @@ async def test_a_redirect_to_a_name_that_resolves_locally_is_refused() -> None:
     with pytest.raises(ToolError, match=r"localtest\.me is a local .+\(127\.0\.0\.1\)"):
         await fetched(
             redirecting_to("http://localtest.me/", sent),
-            resolve=resolving_to("93.184.215.14", "127.0.0.1"),
+            resolve=resolving({"localtest.me": [PUBLIC, "127.0.0.1"]}),
         )
 
     assert sent == ["https://example.org/kettle"]
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [["127.0.0.1"], [PUBLIC, "10.0.0.5"], ["169.254.169.254"], ["::1"]],
+    ids=["loopback", "one-private", "metadata", "ipv6-loopback"],
+)
+async def test_a_name_that_leads_inside_is_refused_before_any_request(
+    addresses: list[str],
+) -> None:
+    sent: list[str] = []
+
+    with pytest.raises(
+        ToolError, match=r"^refused http://intranet\.example/: the name"
+    ):
+        await fetched(
+            redirecting_to("unused", sent),
+            "http://intranet.example/",
+            resolving({"intranet.example": addresses}),
+        )
+
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8000/",
+        "http://[::1]:8000/",
+        "http://localhost:8000/",
+        "http://app.localhost:8000/",
+        "http://192.168.1.1/",
+    ],
+)
+async def test_an_address_typed_as_itself_is_fetched_as_approved(url: str) -> None:
+    sent: list[str] = []
+
+    async def unused(host: str) -> list[str]:
+        message = f"resolved {host}"
+        raise AssertionError(message)
+
+    def page(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200, text="local", headers={"content-type": "text/plain"})
+
+    result = await fetched(page, url, unused)
+
+    assert result.endswith("local")
+    assert sent == [url]
+
+
+async def test_a_name_that_cannot_be_resolved_is_a_tool_error() -> None:
+    async def fail(host: str) -> list[str]:
+        raise socket.gaierror(socket.EAI_NONAME, f"{host} not known")
+
+    with pytest.raises(
+        ToolError, match=r"^could not resolve nowhere\.test to fetch it"
+    ):
+        await fetched(redirecting_to("unused", []), "http://nowhere.test/", fail)
 
 
 async def test_a_redirect_to_a_public_host_is_followed() -> None:
@@ -364,9 +444,13 @@ async def test_a_redirect_to_another_port_of_an_approved_local_host_is_refused()
 
 async def test_a_redirect_host_that_cannot_be_resolved_is_a_tool_error() -> None:
     async def fail(host: str) -> list[str]:
-        raise OSError(host)
+        if host == "nowhere.test":
+            raise OSError(host)
+        return [PUBLIC]
 
-    with pytest.raises(ToolError, match=r"^could not resolve nowhere\.test"):
+    with pytest.raises(
+        ToolError, match=r"^could not resolve nowhere\.test to follow a redirect"
+    ):
         await fetched(redirecting_to("http://nowhere.test/", []), resolve=fail)
 
 
@@ -504,7 +588,7 @@ async def test_no_cookie_is_kept_from_one_call_to_the_next() -> None:
         seen.append(request.headers.get("cookie"))
         return httpx.Response(200, headers={"set-cookie": "id=1; Path=/"}, text="hi")
 
-    tool = fetch_tool(httpx.MockTransport(handler))
+    tool = fetch_tool(httpx.MockTransport(handler), resolve=resolving({}))
     for _ in range(2):
         await tool.run('{"url": "https://example.org/"}')
 

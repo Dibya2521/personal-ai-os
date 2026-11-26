@@ -5,11 +5,13 @@ calls or shared with model traffic, and it carries no key. Only http and
 https are fetched, only text comes back (HTML is reduced to its visible
 text), and both the bytes read and the time taken are capped.
 
-The person approves the address they see. A redirect to another origin
-(scheme, host and port) is followed only when every address its host
-resolves to is public, so an approved page cannot send the call on to this
-machine, the local network or a cloud metadata service such as
-169.254.169.254.
+The person approves the address they see. An IP address or a localhost name
+goes where it says, so it is fetched as approved, local or not. Any other
+name, and a redirect to another origin (scheme, host and port), is fetched
+only when every address its host resolves to is public: a name chosen by
+someone else cannot send the call to this machine, the local network or a
+cloud metadata service such as 169.254.169.254 while the approval shows
+only the name.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ MAX_TEXT_CHARS: Final = 20_000
 MAX_ERROR_CHARS: Final = 2000
 MAX_URL_CHARS: Final = 2000
 MAX_REDIRECTS: Final = 5
+LOCALHOST: Final = "localhost"
 SCHEMES: Final = frozenset({"http", "https"})
 _TEXT_TYPES: Final = frozenset(
     {"application/json", "application/xml", "application/javascript"}
@@ -251,6 +254,8 @@ def _checked(url: str) -> httpx.URL:
 async def _read(
     client: httpx.AsyncClient, address: httpx.URL, resolve: Resolver
 ) -> tuple[bytes, httpx.Response]:
+    if not _shows_its_address(address.host):
+        await _refuse_inner(address, resolve, redirect=False)
     request = client.build_request("GET", address)
     for _ in range(MAX_REDIRECTS + 1):
         response = await client.send(request, stream=True)
@@ -262,7 +267,7 @@ async def _read(
             await response.aclose()
         hop = _checked(str(follow.url))
         if _origin(hop) != _origin(address):
-            await _refuse_inner(hop, resolve)
+            await _refuse_inner(hop, resolve, redirect=True)
         request = follow
     message = f"more than {MAX_REDIRECTS} redirects from {address}"
     raise ToolError(message)
@@ -277,19 +282,43 @@ def _is_inner(address: str) -> bool:
     return not ip.is_global or ip in _GLOBAL_METADATA
 
 
-async def _refuse_inner(url: httpx.URL, resolve: Resolver) -> None:
+def _shows_its_address(host: str) -> bool:
+    """Return whether ``host`` is an IP address or a localhost name, as typed.
+
+    The person approving such a URL sees where it goes; a name of any other
+    kind can lead anywhere its DNS says.
+    """
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        name = host.lower()
+        return name == LOCALHOST or name.endswith(f".{LOCALHOST}")
+    return True
+
+
+async def _refuse_inner(url: httpx.URL, resolve: Resolver, *, redirect: bool) -> None:
     try:
         found = await resolve(url.host)
     except OSError as error:
-        message = f"could not resolve {url.host} to follow a redirect: {error}"
+        purpose = "to follow a redirect" if redirect else "to fetch it"
+        message = f"could not resolve {url.host} {purpose}: {error}"
         raise ToolError(message) from error
     inner = sorted({a for a in found if _is_inner(a)})
-    if inner:
+    if not inner:
+        return
+    addresses = ", ".join(inner)
+    if redirect:
         message = (
             f"refused a redirect to {url}: {url.host} is a local or private "
-            f"address ({', '.join(inner)})"
+            f"address ({addresses})"
         )
-        raise ToolError(message)
+    else:
+        message = (
+            f"refused {url}: the name {url.host} leads to a local or private "
+            f"address ({addresses}); to fetch a page on this machine or the "
+            "local network, ask for its address itself"
+        )
+    raise ToolError(message)
 
 
 async def _body(response: httpx.Response) -> bytes:
