@@ -131,11 +131,12 @@ class HostPaths:
         else:
             app_data = home / ".config"
         codex_home = environ.get("CODEX_HOME")
+        claude_dir = environ.get("CLAUDE_CONFIG_DIR")
         return cls(
             desktop_config=app_data / "Claude" / "claude_desktop_config.json",
             codex_config=(Path(codex_home) if codex_home else home / ".codex")
             / "config.toml",
-            claude_json=home / ".claude.json",
+            claude_json=(Path(claude_dir) if claude_dir else home) / ".claude.json",
             claude_exe=which("claude"),
             windows=platform == "win32",
         )

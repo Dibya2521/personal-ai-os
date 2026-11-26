@@ -138,6 +138,17 @@ def test_codex_home_moves_the_codex_config() -> None:
     assert found.claude_exe == FAKE_CLAUDE
 
 
+def test_claude_config_dir_moves_the_claude_code_config() -> None:
+    found = HostPaths.find(
+        environ={"CLAUDE_CONFIG_DIR": "D"},
+        home=Path("H"),
+        platform="linux",
+        which=lambda _: None,
+    )
+
+    assert found.claude_json == Path("D/.claude.json")
+
+
 def test_desktop_install_keeps_every_other_server_and_key(tmp_path: Path) -> None:
     paths = paths_in(tmp_path)
     old = json.dumps({"theme": "dark", "mcpServers": {"other": FOREIGN}}).encode()
