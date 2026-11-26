@@ -2,9 +2,17 @@
 
 Bytes arrive in ``<name>.part`` and are hashed as they are written. The file is
 renamed to ``<name>`` only after its size and SHA-256 match the catalogue, and
-the rename is atomic, so a file under its final name has always been verified.
-A lost connection keeps the part file, and the next run asks the server for the
-rest with an HTTP ``Range`` request instead of starting a 2.7 GB file again.
+the rename is atomic. A lost connection keeps the part file, and the next run
+asks the server for the rest with an HTTP ``Range`` request instead of starting
+a 2.7 GB file again.
+
+Something else can still write a file of the same size under the final name: a
+disk error, or another tool's half-copy. So the digest is kept in a stamp,
+``<name>.sha256``, with the size, modification time and inode it was computed
+for, and a file counts as fetched only while it still matches its stamp. A file
+with no stamp, or one that changed since, is hashed again (a few seconds per
+gigabyte) and its stamp rewritten; a file whose digest is wrong is deleted and
+fetched afresh.
 
 Disk work runs in a worker thread: hashing a 2.7 GB part file on the event loop
 would stall everything else SYNTHIA is doing for seconds.
@@ -13,15 +21,20 @@ would stall everything else SYNTHIA is doing for seconds.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
+import stat
 from http import HTTPStatus
 from typing import TYPE_CHECKING, BinaryIO, Final, Protocol
 
 import httpx
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from synthia.kernel.errors import SynthiaError
+from synthia.kernel.files import write_text_atomic
 
 if TYPE_CHECKING:
+    import os
     from collections.abc import Callable
     from pathlib import Path
 
@@ -29,6 +42,9 @@ if TYPE_CHECKING:
 
 HASH_CHUNK_BYTES: Final = 1024 * 1024
 PART_SUFFIX: Final = ".part"
+STAMP_SUFFIX: Final = ".sha256"
+# A stamp is about 150 bytes of JSON; anything far larger was not written here.
+MAX_STAMP_BYTES: Final = 1024
 
 
 class DownloadError(SynthiaError):
@@ -53,11 +69,86 @@ def part_path(download: Download, directory: Path) -> Path:
     return directory / f"{download.name}{PART_SUFFIX}"
 
 
+def stamp_path(download: Download, directory: Path) -> Path:
+    """Return where the digest of ``download``'s finished file is recorded."""
+    return directory / f"{download.name}{STAMP_SUFFIX}"
+
+
+class _Stamp(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    sha256: str
+    size: int
+    mtime_ns: int
+    inode: int
+
+
+def _stamp_of(seen: os.stat_result, sha256: str) -> _Stamp:
+    return _Stamp(
+        sha256=sha256, size=seen.st_size, mtime_ns=seen.st_mtime_ns, inode=seen.st_ino
+    )
+
+
+def _read_stamp(path: Path) -> _Stamp | None:
+    try:
+        with path.open("rb") as file:
+            data = file.read(MAX_STAMP_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > MAX_STAMP_BYTES:
+        return None
+    try:
+        return _Stamp.model_validate_json(data)
+    except ValidationError:
+        return None
+
+
+def _record(where: Path, stamp: _Stamp) -> None:
+    # Only a cache: on Windows another process reading the stamp makes the
+    # replace fail, and the next check then hashes the file again.
+    with contextlib.suppress(PermissionError):
+        write_text_atomic(where, stamp.model_dump_json())
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verified(download: Download, directory: Path) -> bool:
+    """Return whether ``download`` is in ``directory`` under its name, exact.
+
+    Hashes the file only when its stamp is missing or no longer matches it.
+
+    Raises:
+        OSError: If the file exists but cannot be read, or the stamp cannot be
+            written for a reason other than a reader holding it.
+    """
+    final = directory / download.name
+    try:
+        seen = final.stat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(seen.st_mode) or seen.st_size != download.size:
+        return False
+    stamp = _stamp_of(seen, download.sha256)
+    where = stamp_path(download, directory)
+    if _read_stamp(where) == stamp:
+        return True
+    if _sha256_of(final) != download.sha256:
+        return False
+    _record(where, stamp)
+    return True
+
+
 def _start(download: Download, directory: Path) -> tuple[int, _Digest] | None:
     """Return the bytes already fetched and their digest, or ``None`` if installed."""
-    final = directory / download.name
-    if final.is_file() and final.stat().st_size == download.size:
+    if verified(download, directory):
         return None
+    (directory / download.name).unlink(missing_ok=True)
     directory.mkdir(parents=True, exist_ok=True)
     part = part_path(download, directory)
     have = part.stat().st_size if part.is_file() else 0
@@ -81,7 +172,9 @@ def _finish(download: Download, directory: Path, digest: _Digest) -> Path:
             "run again to fetch it afresh"
         )
         raise ChecksumError(message)
-    return part.replace(directory / download.name)
+    final = part.replace(directory / download.name)
+    _record(stamp_path(download, directory), _stamp_of(final.stat(), download.sha256))
+    return final
 
 
 async def fetch(

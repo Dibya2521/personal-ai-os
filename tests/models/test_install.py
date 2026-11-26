@@ -1,5 +1,5 @@
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from synthia.models.catalogue import Download, Item
-from synthia.models.download import part_path
+from synthia.models.download import part_path, stamp_path
 from synthia.models.install import (
     BYTES_PER_GB,
     COMPLETE_MARKER,
@@ -55,6 +55,10 @@ def installer(
     return Bound(Installer(home, budget, lambda _: free), files)
 
 
+def stamps(path: Path, files: Iterable[Download]) -> int:
+    return sum(stamp_path(f, path).stat().st_size for f in files)
+
+
 async def test_a_model_installs_every_file_and_reports_progress(
     tmp_path: Path,
 ) -> None:
@@ -84,7 +88,8 @@ async def test_an_embedding_model_installs_beside_the_chat_models(
     assert (path / "e.onnx").read_bytes() == NETWORK
     assert (path / "tokenizer.json").read_bytes() == VOCABULARY
     assert models.of.installed(EMBEDDER)
-    assert models.of.remove(EMBEDDER) == len(NETWORK) + len(VOCABULARY)
+    stamped = stamps(path, EMBEDDER.files)
+    assert models.of.remove(EMBEDDER) == len(NETWORK) + len(VOCABULARY) + stamped
     assert not models.of.installed(EMBEDDER)
 
 
@@ -159,6 +164,25 @@ async def test_a_part_file_counts_as_fetched_and_as_used(tmp_path: Path) -> None
     assert not models.of.installed(MODEL)
 
 
+async def test_a_wrong_file_of_the_right_size_is_not_installed(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "models" / "tiny"
+    directory.mkdir(parents=True)
+    for file in MODEL.files:
+        (directory / file.name).write_bytes(b"X" * file.size)
+    files = Files()
+    models = installer(tmp_path, files)
+
+    assert not models.of.installed(MODEL)
+    assert models.of.to_download(MODEL) == MODEL.size
+    await models.install(MODEL)
+
+    assert len(files.requests) == len(MODEL.files)
+    assert (directory / MODEL.weights.name).read_bytes() == WEIGHTS
+    assert models.of.installed(MODEL)
+
+
 async def test_remove_deletes_everything_and_reports_the_bytes(
     tmp_path: Path,
 ) -> None:
@@ -168,7 +192,8 @@ async def test_remove_deletes_everything_and_reports_the_bytes(
     (tmp_path / "downloads" / CPU.id).mkdir(parents=True)
     (tmp_path / "downloads" / CPU.id / "cpu.zip.part").write_bytes(b"12345")
 
-    assert models.of.remove(MODEL) == MODEL.size
+    stamped = stamps(models.of.path_of(MODEL), MODEL.files)
+    assert models.of.remove(MODEL) == MODEL.size + stamped
     left = models.of.used_bytes()
 
     assert left > 5

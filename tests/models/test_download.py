@@ -9,10 +9,13 @@ import pytest
 from synthia.models.catalogue import Download
 from synthia.models.download import (
     HASH_CHUNK_BYTES,
+    MAX_STAMP_BYTES,
     ChecksumError,
     DownloadError,
     fetch,
     part_path,
+    stamp_path,
+    verified,
 )
 
 DATA = random.Random(7).randbytes(3 * HASH_CHUNK_BYTES + 123)
@@ -96,6 +99,77 @@ async def test_an_installed_file_is_not_fetched_again(tmp_path: Path) -> None:
 
     assert server.requests == []
     assert seen == [len(DATA)]
+    assert stamp_path(FILE, tmp_path).is_file()
+
+
+async def test_a_wrong_file_of_the_right_size_is_fetched_afresh(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / FILE.name).write_bytes(b"X" * len(DATA))
+    server = Server()
+
+    path, _ = await run(server, tmp_path)
+
+    assert len(server.requests) == 1
+    assert path.read_bytes() == DATA
+
+
+async def test_a_wrong_file_is_deleted_even_when_the_fetch_then_fails(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / FILE.name).write_bytes(b"X" * len(DATA))
+
+    with pytest.raises(DownloadError, match="HTTP 503"):
+        await run(Server(status=503), tmp_path)
+    assert not (tmp_path / FILE.name).exists()
+
+
+async def test_a_file_changed_after_it_was_verified_is_fetched_afresh(
+    tmp_path: Path,
+) -> None:
+    path, _ = await run(Server(), tmp_path)
+    path.write_bytes(b"X" * len(DATA))
+    server = Server()
+
+    await run(server, tmp_path)
+
+    assert len(server.requests) == 1
+    assert path.read_bytes() == DATA
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [b"not json", b"{}", b" " * (MAX_STAMP_BYTES + 1), b'{"sha256": 1}'],
+)
+async def test_a_damaged_stamp_is_rewritten_by_hashing_the_file(
+    tmp_path: Path, stamp: bytes
+) -> None:
+    await run(Server(), tmp_path)
+    stamp_path(FILE, tmp_path).write_bytes(stamp)
+    server = Server()
+
+    assert verified(FILE, tmp_path)
+    await run(server, tmp_path)
+
+    assert server.requests == []
+    assert stamp_path(FILE, tmp_path).read_bytes() != stamp
+
+
+async def test_a_stamp_held_open_by_a_reader_does_not_fail_the_check(
+    tmp_path: Path,
+) -> None:
+    await run(Server(), tmp_path)
+    stamp = stamp_path(FILE, tmp_path)
+    stamp.write_bytes(b"{}")
+
+    with stamp.open("rb"):
+        assert verified(FILE, tmp_path)
+
+
+def test_a_missing_or_other_sized_file_is_not_verified(tmp_path: Path) -> None:
+    assert not verified(FILE, tmp_path)
+    (tmp_path / FILE.name).write_bytes(DATA[:-1])
+    assert not verified(FILE, tmp_path)
 
 
 async def test_a_lost_connection_keeps_the_part_and_the_next_run_resumes(

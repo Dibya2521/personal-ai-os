@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 from synthia.kernel.errors import SynthiaError
 from synthia.models.archive import unpack, unpacked_size
 from synthia.models.catalogue import Runtime
-from synthia.models.download import fetch, part_path
+from synthia.models.download import fetch, part_path, verified
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -97,14 +97,15 @@ class Installer:
         return self._home / DOWNLOADS_DIR / runtime.id
 
     def installed(self, item: Item) -> bool:
-        """Return whether ``item`` is completely installed."""
+        """Return whether ``item`` is completely installed.
+
+        A model file whose digest stamp is missing or stale is hashed first, a
+        few seconds per gigabyte, so call this off the event loop.
+        """
         path = self.path_of(item)
         if isinstance(item, Runtime):
             return (path / COMPLETE_MARKER).is_file()
-        return all(
-            (path / f.name).is_file() and (path / f.name).stat().st_size == f.size
-            for f in item.files
-        )
+        return all(verified(f, path) for f in item.files)
 
     def used_bytes(self) -> int:
         """Return the bytes everything installed or half-downloaded takes."""
@@ -125,7 +126,7 @@ class Installer:
 
     @staticmethod
     def _missing(file: Download, directory: Path) -> int:
-        if (directory / file.name).is_file():
+        if verified(file, directory):
             return 0
         part = part_path(file, directory)
         return file.size - (part.stat().st_size if part.is_file() else 0)

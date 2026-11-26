@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import struct
 import threading
@@ -30,7 +31,11 @@ from tests.timing import HANG_TIMEOUT_S
 
 URL = "https://example.com/file"
 TINY = Model(
-    "tiny", "example/tiny", "0" * 40, "mit", Download("tiny.gguf", URL, 4, "0" * 64)
+    "tiny",
+    "example/tiny",
+    "0" * 40,
+    "mit",
+    Download("tiny.gguf", URL, 4, hashlib.sha256(b"x" * 4).hexdigest()),
 )
 CPU = Runtime(Target.WINDOWS_X64, Backend.CPU, (Download("cpu.zip", URL, 1, "0" * 64),))
 VULKAN = Runtime(
@@ -103,7 +108,12 @@ def test_the_context_is_the_limit_unless_the_model_was_trained_for_less(
         pair("general.architecture", STRING, text("tiny")),
         pair("tiny.context_length", UINT32, struct.pack("<I", 256)),
     )
-    sized = replace(TINY, weights=replace(TINY.weights, size=len(header)))
+    sized = replace(
+        TINY,
+        weights=replace(
+            TINY.weights, size=len(header), sha256=hashlib.sha256(header).hexdigest()
+        ),
+    )
     small = Installer(tmp_path / "b", 1 << 30)
     install(small, CPU, sized)
     (small.path_of(sized) / sized.weights.name).write_bytes(header)
