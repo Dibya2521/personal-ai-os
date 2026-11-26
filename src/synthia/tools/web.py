@@ -310,8 +310,7 @@ def _describe(response: httpx.Response, body: bytes) -> str:
     url, status = response.url, response.status_code
     content_type = response.headers.get("content-type", "")
     whole = len(body) <= MAX_FETCH_BYTES
-    # httpx gives the declared charset, or UTF-8 when it is missing or unknown.
-    text = body[:MAX_FETCH_BYTES].decode(response.encoding or "utf-8", "replace")
+    text = _decoded(body[:MAX_FETCH_BYTES], response.encoding or "utf-8")
     if "html" in content_type.lower():
         text = visible_text(text)
     if status >= httpx.codes.BAD_REQUEST:
@@ -328,3 +327,13 @@ def _describe(response: httpx.Response, body: bytes) -> str:
             "and the page is longer"
         )
     return f"{head}{text[:MAX_TEXT_CHARS]}\n[cut: {note}]"
+
+
+def _decoded(body: bytes, charset: str) -> str:
+    # httpx gives the declared charset, or UTF-8 when it is missing or unknown.
+    # A charset it knows may still not decode text (rot13, zlib, idna, punycode):
+    # that page is read as UTF-8 too.
+    try:
+        return body.decode(charset, "replace")
+    except (LookupError, UnicodeError):
+        return body.decode("utf-8", "replace")

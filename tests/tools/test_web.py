@@ -264,6 +264,18 @@ async def test_json_is_returned_as_it_came() -> None:
     )
 
 
+@pytest.mark.parametrize("charset", ["rot13", "zlib", "idna", "punycode", "undefined"])
+async def test_a_charset_that_cannot_decode_text_is_read_as_utf_8(charset: str) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": f"text/html; charset={charset}"},
+            content="<p>café</p>".encode(),
+        )
+
+    assert (await fetched(handler)).endswith("\n\ncafé")
+
+
 async def test_redirects_are_followed_and_the_final_address_named() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/old":
