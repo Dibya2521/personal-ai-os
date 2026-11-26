@@ -6,6 +6,7 @@ from synthia.persona.model import (
     HIGH_FROM,
     LOW_BELOW,
     PHRASES,
+    PLACEHOLDERS,
     Persona,
     PersonaError,
     Traits,
@@ -103,6 +104,12 @@ def test_a_level_outside_zero_to_one_is_refused(value: float) -> None:
 def test_a_template_with_an_unknown_placeholder_is_a_clear_error() -> None:
     with pytest.raises(PersonaError, match="bad template placeholder"):
         persona("You are $name and $mood.").system_prompt()
+
+
+def test_every_placeholder_a_file_may_name_is_filled() -> None:
+    template = " ".join(f"${name}" for name in PLACEHOLDERS)
+
+    assert persona(template).system_prompt().startswith("Test a persona for tests. - ")
 
 
 def test_a_template_cannot_reach_into_attributes() -> None:

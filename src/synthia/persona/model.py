@@ -68,6 +68,9 @@ $traits
 What you hold to:
 $principles"""
 
+# What a template may name; system_prompt fills every one of them.
+PLACEHOLDERS: Final = ("name", "description", "traits", "principles")
+
 
 class PersonaError(SynthiaError):
     """A persona is invalid, missing, or asked for a trait it does not have."""

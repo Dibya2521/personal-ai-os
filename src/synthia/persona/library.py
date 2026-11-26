@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import tomllib
 from importlib.resources import files
+from string import Template
 from typing import TYPE_CHECKING, Annotated, Final, Self
 
 from pydantic import (
@@ -33,6 +34,7 @@ from pydantic import (
 from synthia.persona.model import (
     DEFAULT_TEMPLATE,
     PHRASES,
+    PLACEHOLDERS,
     Level,
     Persona,
     PersonaError,
@@ -71,6 +73,22 @@ class PersonaFile(BaseModel):
             )
             raise ValueError(message)
         return traits
+
+    @field_validator("template")
+    @classmethod
+    def _known_placeholders(cls, template: str) -> str:
+        parsed = Template(template)
+        if not parsed.is_valid():
+            message = "a $ must start a placeholder; write $$ for a dollar sign"
+            raise ValueError(message)
+        unknown = sorted(set(parsed.get_identifiers()) - set(PLACEHOLDERS))
+        if unknown:
+            message = (
+                f"no such placeholder: {', '.join(f'${p}' for p in unknown)}; "
+                f"placeholders are {', '.join(f'${p}' for p in PLACEHOLDERS)}"
+            )
+            raise ValueError(message)
+        return template
 
     @model_validator(mode="after")
     def _traits_or_blend(self) -> Self:

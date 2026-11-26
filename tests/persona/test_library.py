@@ -255,6 +255,14 @@ def test_an_unknown_persona_lists_the_ones_there_are() -> None:
         (traits_file("X", 0.5) + "mood = 0.5\n", "no such trait: mood"),
         (f"{BLEND_OF_STARLIGHT}[traits]\nmood = 1\n", "no such trait: mood"),
         ('name = ""\ndescription = "d."\n[blend]\nstarlight = 1.0\n', "name"),
+        (
+            'template = "You are $nobody"\n' + traits_file("X", 0.5),
+            "no such placeholder: $nobody; placeholders are $name",
+        ),
+        (
+            'template = "costs $5"\n' + traits_file("X", 0.5),
+            "write $$ for a dollar sign",
+        ),
     ],
 )
 def test_an_invalid_file_is_refused_with_its_name_and_the_problem(
@@ -265,6 +273,17 @@ def test_an_invalid_file_is_refused_with_its_name_and_the_problem(
     with pytest.raises(PersonaError, match=r"broken\.toml") as caught:
         PersonaLibrary(tmp_path)
     assert problem in str(caught.value)
+
+
+def test_a_user_template_with_every_placeholder_and_a_dollar_loads_and_renders(
+    tmp_path: Path,
+) -> None:
+    template = "${name}: $description costs $$5. $traits $principles"
+    write(tmp_path, "own", f"template = {template!r}\n" + traits_file("Own", 0.5))
+
+    prompt = PersonaLibrary(tmp_path).get("own").system_prompt()
+
+    assert prompt.startswith("Own: d. costs $5. - ")
 
 
 def test_a_blend_of_a_persona_that_does_not_exist_is_refused(tmp_path: Path) -> None:
