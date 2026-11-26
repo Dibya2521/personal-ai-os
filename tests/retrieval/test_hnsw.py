@@ -1,3 +1,5 @@
+import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -162,3 +164,113 @@ def test_a_file_that_is_not_a_saved_index_is_refused(tmp_path: Path) -> None:
     np.savez(newer, header=np.array('{"version": 99}'))
     with pytest.raises(HnswError):
         Hnsw.load(newer)
+
+
+NONE = np.array([], np.int32)
+HEADER = {
+    "version": 1,
+    "dim": 2,
+    "m": 16,
+    "ef_construction": 100,
+    "ef_search": 64,
+    "entry": 0,
+}
+
+
+def two_linked(
+    path: Path,
+    changes: Mapping[str, object] | None = None,
+    header: Mapping[str, object] | None = None,
+) -> Path:
+    """Save an index of two vectors linked to each other, with ``changes`` made."""
+    arrays = {
+        "header": np.array(json.dumps(HEADER | dict(header or {}))),
+        "vectors": np.array([[1, 0], [0, 1]], np.float32),
+        "ids": np.array([1, 2], np.int64),
+        "levels": np.array([1, 1], np.int32),
+        "sizes": np.array([1, 1], np.int32),
+        "links": np.array([1, 0], np.int32),
+        "removed": np.array([], np.int64),
+    }
+    arrays |= {name: np.asarray(value) for name, value in (changes or {}).items()}
+    np.savez(path, allow_pickle=False, **arrays)
+    return path
+
+
+def test_the_two_linked_index_loads_and_searches(tmp_path: Path) -> None:
+    index = Hnsw.load(two_linked(tmp_path / "saved.npz"))
+
+    found = index.search(np.array([1, 0], np.float32), 2)
+
+    assert [n.id for n in found] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"links": [9, 0]}, id="link past the vectors"),
+        pytest.param({"links": [-1, 0]}, id="negative link"),
+        pytest.param({"levels": [5, 1]}, id="layers past the saved sizes"),
+        pytest.param(
+            {"levels": [0, 1], "sizes": [0], "links": np.array([], np.int32)},
+            id="an entry with no layer",
+        ),
+        pytest.param({"sizes": [1, 5]}, id="link counts past the links"),
+        pytest.param({"sizes": [-1, 3]}, id="a negative link count"),
+        pytest.param(
+            {"levels": np.full(2, 2**63, np.uint64), "sizes": NONE, "links": NONE},
+            id="layer counts whose sum wraps to zero",
+        ),
+        pytest.param(
+            {"sizes": np.full(2, 2**63, np.uint64), "links": NONE},
+            id="link counts whose sum wraps to zero",
+        ),
+        pytest.param({"vectors": np.zeros((2, 3), np.float32)}, id="another length"),
+        pytest.param({"vectors": np.full((2, 2), np.nan, np.float32)}, id="nan"),
+        pytest.param({"vectors": np.array([[1, 0], [0, 1]])}, id="integer vectors"),
+        pytest.param({"ids": [1.0, 2.0]}, id="float ids"),
+        pytest.param({"removed": [7]}, id="removed past the vectors"),
+    ],
+)
+def test_a_damaged_saved_index_is_refused(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    path = two_linked(tmp_path / "damaged.npz", changes)
+
+    with pytest.raises(HnswError, match="damaged"):
+        Hnsw.load(path)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param({"entry": 9}, id="entry past the vectors"),
+        pytest.param({"entry": None}, id="no entry for a full index"),
+        pytest.param({"m": 1}, id="one link per layer"),
+        pytest.param({"dim": "two"}, id="a dimension that is text"),
+    ],
+)
+def test_a_damaged_header_is_refused(tmp_path: Path, header: dict[str, object]) -> None:
+    path = two_linked(tmp_path / "damaged.npz", header=header)
+
+    with pytest.raises(HnswError):
+        Hnsw.load(path)
+
+
+def test_an_empty_file_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "damaged.npz"
+    path.write_bytes(b"")
+
+    with pytest.raises(HnswError):
+        Hnsw.load(path)
+
+
+def test_a_link_to_a_slot_without_that_layer_is_refused(tmp_path: Path) -> None:
+    # Slot 0 has two layers; its layer-1 link goes to slot 1, which has only one.
+    layered = {"levels": [2, 1], "sizes": [1, 1, 1]}
+    path = two_linked(tmp_path / "saved.npz", layered | {"links": [1, 1, 0]})
+    with pytest.raises(HnswError, match="damaged"):
+        Hnsw.load(path)
+
+    path = two_linked(tmp_path / "saved.npz", layered | {"links": [1, 0, 0]})
+    assert len(Hnsw.load(path)) == 2

@@ -31,15 +31,22 @@ import itertools
 import json
 import math
 import random
+import zipfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
+from pydantic import BaseModel, Field
+
+from synthia.kernel.npz import read_npz
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from synthia.kernel.npz import Saved
 
 M: Final = 16
 # Measured at 10,000 clustered vectors: 200 gave the same recall@10 as 100 at
@@ -70,6 +77,49 @@ def _unit(vector: Vectors) -> Vectors:
         message = "a vector must be finite and not all zeros"
         raise HnswError(message)
     return (vector / norm).astype(np.float32)
+
+
+class _Header(BaseModel):
+    """The header :meth:`Hnsw.save` writes, checked before it is trusted."""
+
+    version: int
+    dim: int = Field(gt=0)
+    m: int = Field(ge=2)
+    ef_construction: int = Field(gt=0)
+    ef_search: int = Field(gt=0)
+    entry: int | None
+
+
+def _consistent(header: _Header, arrays: Mapping[str, Saved]) -> bool:
+    """Return whether the saved arrays form a graph that search can walk."""
+    vectors = arrays["vectors"]
+    integers = [arrays[name] for name in ("ids", "levels", "sizes", "links", "removed")]
+    if not all(a.ndim == 1 and np.issubdtype(a.dtype, np.integer) for a in integers):
+        return False
+    ids, levels, sizes, links, removed = integers
+    count = len(ids)
+    if (
+        vectors.shape != (count, header.dim)
+        or not np.issubdtype(vectors.dtype, np.floating)
+        or not np.all(np.isfinite(vectors))
+        or len(levels) != count
+        # Each count is bounded by an array's length before summing, so the
+        # sums cannot wrap round to a length they do not have.
+        or np.any((levels < 1) | (levels > len(sizes)))
+        or levels.sum() != len(sizes)
+        or np.any((sizes < 0) | (sizes > len(links)))
+        or sizes.sum() != len(links)
+        or np.any((links < 0) | (links >= count))
+        or np.any((removed < 0) | (removed >= count))
+        or (header.entry is None) != (count == 0)
+        or (header.entry is not None and not 0 <= header.entry < count)
+    ):
+        return False
+    # A link on layer L is walked on its target's layer L, which must exist.
+    layer_of_size = np.arange(len(sizes)) - np.repeat(
+        np.cumsum(levels) - levels, levels
+    )
+    return bool(np.all(levels[links] > np.repeat(layer_of_size, sizes)))
 
 
 def _unflattened(
@@ -220,33 +270,38 @@ class Hnsw:
             OSError: If it cannot be read.
         """
         try:
-            with np.load(path, allow_pickle=False) as data:
-                header = json.loads(str(data["header"]))
-                if header.get("version") != FORMAT_VERSION:
-                    message = f"{path} is not a saved index of format {FORMAT_VERSION}"
-                    raise HnswError(message)
-                index = cls(
-                    header["dim"],
-                    m=header["m"],
-                    ef_construction=header["ef_construction"],
-                    ef_search=header["ef_search"],
-                    seed=seed,
-                )
-                vectors = data["vectors"].astype(np.float32)
-                ids = [int(i) for i in data["ids"]]
-                levels = data["levels"].tolist()
-                sizes = data["sizes"].tolist()
-                flat = data["links"].tolist()
-                removed = {int(s) for s in data["removed"]}
-        except (KeyError, ValueError) as error:
+            arrays = read_npz(path)
+            header = _Header.model_validate_json(str(arrays["header"]))
+            consistent = _consistent(header, arrays)
+        except (KeyError, ValueError, EOFError, zipfile.BadZipFile) as error:
             message = f"{path} is not a saved index"
             raise HnswError(message) from error
+        if header.version != FORMAT_VERSION:
+            message = f"{path} is not a saved index of format {FORMAT_VERSION}"
+            raise HnswError(message)
+        if not consistent:
+            message = f"{path} is a damaged saved index"
+            raise HnswError(message)
+        index = cls(
+            header.dim,
+            m=header.m,
+            ef_construction=header.ef_construction,
+            ef_search=header.ef_search,
+            seed=seed,
+        )
+        vectors = arrays["vectors"].astype(np.float32)
+        ids: list[int] = arrays["ids"].tolist()
+        removed: set[int] = set(arrays["removed"].tolist())
         index._vectors = vectors if len(vectors) else index._vectors
         index._ids = ids
         index._removed = removed
         index._slots = {i: s for s, i in enumerate(ids) if s not in removed}
-        index._entry = header["entry"]
-        index._links = _unflattened(levels, sizes, flat)
+        index._entry = header.entry
+        index._links = _unflattened(
+            arrays["levels"].tolist(),
+            arrays["sizes"].tolist(),
+            arrays["links"].tolist(),
+        )
         return index
 
     def _checked(self, vector: Vectors) -> Vectors:
