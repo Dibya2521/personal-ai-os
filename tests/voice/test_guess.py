@@ -1,5 +1,7 @@
+import io
 import json
 import math
+import zipfile
 from collections.abc import Callable
 from itertools import chain, pairwise, product
 from pathlib import Path
@@ -396,10 +398,24 @@ def _a_key_past_its_level(path: Path) -> None:
     _rewrite(path, change)
 
 
+def _a_unigram_declaring_32_tib(path: Path) -> None:
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    header = io.BytesIO()
+    np.lib.format.write_array_header_1_0(
+        header, {"descr": "<f8", "fortran_order": False, "shape": (2**42,)}
+    )
+    members["unigram.npy"] = header.getvalue() + bytes(8)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+
 @pytest.mark.parametrize(
     "damage",
     [
         _missing,
+        _a_unigram_declaring_32_tib,
         _garbage,
         _truncated,
         _without_a_level,

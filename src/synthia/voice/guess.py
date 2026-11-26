@@ -31,6 +31,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from synthia.kernel.errors import SynthiaError
+from synthia.kernel.npz import read_npz
 from synthia.voice.phonemes import Pronunciation, spell, to_misaki
 
 if TYPE_CHECKING:
@@ -428,14 +429,13 @@ class GraphoneModel:
             GuessError: If the file is missing, damaged or of another format.
         """
         try:
-            # np.load leaks the file it opened when it is not a zip archive.
-            with path.open("rb") as file, np.load(file, allow_pickle=False) as saved:
-                header = _Header.model_validate_json(str(saved["header"]))
-                unigram: NDArray[np.float64] = saved["unigram"]
-                levels = [
-                    _Level(*(saved[f"{name}_{length}"] for name in _Level._fields))
-                    for length in range(1, header.order)
-                ]
+            saved = read_npz(path)
+            header = _Header.model_validate_json(str(saved["header"]))
+            unigram: NDArray[np.float64] = saved["unigram"]
+            levels = [
+                _Level(*(saved[f"{name}_{length}"] for name in _Level._fields))
+                for length in range(1, header.order)
+            ]
         except (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile) as error:
             message = f"cannot read the letter-to-sound model {path}: {error}"
             raise GuessError(message) from error
