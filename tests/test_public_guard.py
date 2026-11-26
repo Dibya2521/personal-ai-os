@@ -1,4 +1,5 @@
 import re
+import subprocess
 from pathlib import Path
 
 import public_guard
@@ -90,3 +91,31 @@ def test_main_fails_when_a_file_matches(
 
 def test_git_dir_resolves_inside_this_repository() -> None:
     assert (public_guard.git_dir() / "HEAD").is_file()
+
+
+def test_a_worktree_is_guarded_by_the_repository_s_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, worktree = tmp_path / "main", tmp_path / "worktree"
+
+    def git(*args: str, cwd: Path = main) -> None:
+        subprocess.run(  # noqa: S603 - fixed arguments, git from PATH
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],  # noqa: S607
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+        )
+
+    main.mkdir()
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    git("worktree", "add", "-q", "--detach", str(worktree))
+    (main / ".git" / "info").mkdir(exist_ok=True)
+    (main / ".git" / public_guard.PATTERN_FILE).write_text(
+        "acme-corp\n", encoding="utf-8"
+    )
+    leak = worktree / "leak.txt"
+    leak.write_text("built for ACME-Corp\n", encoding="utf-8")
+    monkeypatch.chdir(worktree)
+
+    assert public_guard.main([str(leak)]) == 1

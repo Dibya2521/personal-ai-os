@@ -84,13 +84,17 @@ def scan(paths: Iterable[Path], patterns: Sequence[re.Pattern[str]]) -> list[Fin
 
 
 def git_dir() -> Path:
-    """Return this repository's git directory, which differs inside a worktree.
+    """Return the git directory every worktree of this repository shares.
+
+    The patterns sit in its ``info`` folder. Inside a worktree ``--git-dir``
+    names the worktree's own folder, which has no ``info``, so a commit made
+    there was checked against no pattern at all.
 
     Raises:
         subprocess.CalledProcessError: If the working directory is not in a repository.
     """
     result = subprocess.run(
-        ["git", "rev-parse", "--git-dir"],  # noqa: S607 - git is resolved from PATH on purpose
+        ["git", "rev-parse", "--git-common-dir"],  # noqa: S607 - git is resolved from PATH on purpose
         capture_output=True,
         check=True,
         text=True,
