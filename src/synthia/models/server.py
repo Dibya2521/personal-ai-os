@@ -18,6 +18,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, BinaryIO, Final
 
 import httpx
+import psutil
 from pydantic import SecretStr
 
 from synthia.kernel.config import environment_without_own
@@ -283,7 +284,7 @@ class LlamaServer:
                     f"before it was ready; see {self._log}"
                 )
                 raise ServerError(message)
-            if await self._healthy(launch):
+            if await self._healthy(launch, process.pid):
                 return True
             if time.monotonic() >= deadline:
                 message = (
@@ -295,12 +296,20 @@ class LlamaServer:
                 await asyncio.wait_for(stop.wait(), self._poll_s)
         return False
 
-    async def _healthy(self, launch: Launch) -> bool:
+    async def _healthy(self, launch: Launch, pid: int) -> bool:
+        """Return whether the port answers healthy and the launched process owns it.
+
+        The port was free when chosen, but another program can take it before
+        the server binds; its answer must not mark the launch ready, or the
+        conversation and the launch's key would go to it.
+        """
         try:
             response = await self._client.get(launch.health_url, timeout=self._poll_s)
         except httpx.TransportError:
             return False
-        return response.status_code == HTTPStatus.OK
+        if response.status_code != HTTPStatus.OK:
+            return False
+        return await asyncio.to_thread(_listens_on, pid, launch.port)
 
     async def _end(self, process: asyncio.subprocess.Process) -> None:
         if process.returncode is None:
@@ -312,6 +321,25 @@ class LlamaServer:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
         await process.wait()
+
+
+def _listens_on(pid: int, port: int) -> bool:
+    """Return whether ``pid``, or a process it started, listens on loopback ``port``.
+
+    Started processes count because a launcher, such as a virtual
+    environment's ``python.exe`` on Windows, runs the real program as its child.
+    """
+    try:
+        root = psutil.Process(pid)
+        family = [root, *root.children(recursive=True)]
+        return any(
+            connection.status == psutil.CONN_LISTEN
+            and tuple(connection.laddr) == (LOOPBACK, port)
+            for process in family
+            for connection in process.net_connections(kind="tcp4")
+        )
+    except psutil.Error:
+        return False
 
 
 async def _first_of(*waits: Coroutine[object, object, object]) -> None:

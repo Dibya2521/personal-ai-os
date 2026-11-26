@@ -213,6 +213,37 @@ async def test_the_server_is_ready_once_health_answers(tmp_path: Path) -> None:
     assert not server.ready.is_set()
 
 
+async def test_health_does_not_make_a_child_without_a_listener_ready(
+    tmp_path: Path,
+) -> None:
+    launch = launch_of(tmp_path, TEXT_ONLY)
+    transport = httpx.MockTransport(lambda _: httpx.Response(200))
+    async with httpx.AsyncClient(transport=transport) as client:
+        server = LlamaServer(
+            lambda: launch,
+            client,
+            tmp_path / "llama-server.log",
+            command=lambda _: [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_timeout_s=0,
+        )
+        stop = asyncio.Event()
+        startup = asyncio.create_task(server.run(stop))
+        ready = asyncio.create_task(server.ready.wait())
+        try:
+            done, _ = await asyncio.wait(
+                (startup, ready),
+                timeout=HANG_TIMEOUT_S,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            assert startup in done
+            with pytest.raises(ServerError, match="was not ready"):
+                startup.result()
+        finally:
+            stop.set()
+            ready.cancel()
+            await asyncio.gather(startup, ready, return_exceptions=True)
+
+
 async def test_stopping_ends_the_process(tmp_path: Path) -> None:
     async with httpx.AsyncClient() as client:
         server = fake_server(tmp_path, client)
