@@ -29,12 +29,14 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from functools import partial
 from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Final
 
 from synthia.knowledge.chunk import chunked
@@ -222,6 +224,33 @@ class _File:
     mtime_ns: int
     size: int
     format: Format
+    identity: tuple[int, int]
+    """``(st_dev, st_ino)`` when walked: the file a later read must still reach."""
+
+
+class _SwappedError(OSError):
+    """The walked path now leads to another file: a folder became a link."""
+
+
+if sys.platform == "win32":
+    _READ_FLAGS = os.O_RDONLY | os.O_BINARY
+else:
+    # A file swapped for a FIFO after the walk would block a plain open.
+    _READ_FLAGS = os.O_RDONLY | os.O_NONBLOCK
+
+
+def _read_walked(file: _File) -> tuple[bytes, int]:
+    """Return at most ``MAX_FILE_BYTES + 1`` bytes of ``file``, and its size now.
+
+    Raises:
+        OSError: If it cannot be opened, or is no longer the file the walk saw.
+    """
+    with os.fdopen(os.open(file.real, _READ_FLAGS), "rb") as handle:
+        seen = os.fstat(handle.fileno())
+        if (seen.st_dev, seen.st_ino) != file.identity or not S_ISREG(seen.st_mode):
+            message = f"{file.real} is no longer the file walked"
+            raise _SwappedError(message)
+        return handle.read(MAX_FILE_BYTES + 1), seen.st_size
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,9 +317,19 @@ class _Walk:
             return path, _listed(Path(entry.path))
         form = self.formats(path)
         if form is not None and entry.is_file(follow_symlinks=False):
-            stat = entry.stat(follow_symlinks=False)
             real = Path(entry.path)
-            self.files.append(_File(path, real, stat.st_mtime_ns, stat.st_size, form))
+            # DirEntry.stat leaves st_dev and st_ino at 0 on Windows.
+            seen = real.stat(follow_symlinks=False)
+            self.files.append(
+                _File(
+                    path,
+                    real,
+                    seen.st_mtime_ns,
+                    seen.st_size,
+                    form,
+                    (seen.st_dev, seen.st_ino),
+                )
+            )
         return None
 
 
@@ -599,12 +638,12 @@ class Indexer:
         if file.size > MAX_FILE_BYTES:
             return self._too_large(source, file, file.size)
         try:
-            data = file.real.read_bytes()
+            data, size = _read_walked(file)
         except OSError as error:
             logger.warning("cannot open %s: %s", file.real, error)
             return _Unopened()
         if len(data) > MAX_FILE_BYTES:
-            return self._too_large(source, file, len(data))
+            return self._too_large(source, file, size)
         sha256 = hashlib.sha256(data).hexdigest()
         if stamp is not None and (stamp.sha256, stamp.recipe) == (sha256, self._recipe):
             return _Same(stamp.document)

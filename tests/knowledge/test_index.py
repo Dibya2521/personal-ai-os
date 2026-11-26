@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -25,6 +26,7 @@ from tests.timing import HANG_TIMEOUT_S
 CHUNKING = Chunking(40)
 HELD_BACK = "held back: looks like it holds a secret"
 LONG_LINE_SECONDS = 3.0
+GROWN_BYTES = 32 * 2**20
 TREE = {
     "a.md": "# Alpha\n\nfirst note\n",
     "pkg/b.py": "def b():\n    return 1\n",
@@ -467,23 +469,64 @@ async def test_a_file_that_grows_but_stays_over_the_limit_is_noted_again(
     assert of(after) == IndexReport(unchanged=1)
 
 
-async def test_a_file_that_grows_over_the_limit_after_the_walk_is_not_kept(
-    store: KnowledgeStore, root: Path, db: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_file_that_grows_over_the_limit_after_the_walk_is_read_no_further(
+    store: KnowledgeStore, root: Path, db: Path
 ) -> None:
     await added(store, root)
-    read_bytes = Path.read_bytes
+    grown = False
 
-    def grown(path: Path) -> bytes:
-        if path.name == "c.txt":
-            return b"x" * (MAX_FILE_BYTES + 1)
-        return read_bytes(path)
+    async def growing() -> None:
+        nonlocal grown
+        if not grown:
+            grown = True
+            block = b"x" * 2**20
+            with (root / "c.txt").open("wb") as file:
+                for _ in range(GROWN_BYTES // len(block)):
+                    file.write(block)
 
-    monkeypatch.setattr(Path, "read_bytes", grown)
-
-    report = await indexer(store).run()
+    tracemalloc.start()
+    try:
+        report = await indexer(store).run(pause=growing)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
 
     assert of(report) == IndexReport(added=2, unreadable=1, chunks=2)
-    assert indexed(db)["c.txt"] == ("not read: 2,097,153 bytes, over 2,097,152", ())
+    note = f"not read: {GROWN_BYTES:,} bytes, over {MAX_FILE_BYTES:,}"
+    assert indexed(db)["c.txt"] == (note, ())
+    assert peak < GROWN_BYTES // 4
+
+
+@pytest.mark.parametrize("link", ["junction", "symlink"])
+async def test_a_folder_swapped_for_a_link_after_the_walk_is_not_read(
+    store: KnowledgeStore, root: Path, tmp_path: Path, db: Path, link: str
+) -> None:
+    if link == "junction" and sys.platform != "win32":
+        pytest.skip("a junction is a Windows folder link")
+    outside = planted(tmp_path / "outside", {"b.py": "OUTSIDE = 1\n"})
+    await added(store, root)
+    swapped = False
+
+    async def swapping() -> None:
+        nonlocal swapped
+        if swapped:
+            return
+        swapped = True
+        (root / "pkg").rename(tmp_path / "pkg-walked")
+        if link == "junction":
+            import _winapi  # noqa: PLC0415 - Windows only
+
+            _winapi.CreateJunction(str(outside), str(root / "pkg"))
+        else:
+            try:
+                (root / "pkg").symlink_to(outside, target_is_directory=True)
+            except OSError:
+                pytest.skip("creating symlinks needs a privilege this account lacks")
+
+    report = await indexer(store).run(pause=swapping)
+
+    assert of(report) == IndexReport(added=2, passed_over=1, chunks=2)
+    assert sorted(indexed(db)) == ["a.md", "c.txt"]
 
 
 async def test_a_file_over_the_size_limit_is_noted_and_never_read(
