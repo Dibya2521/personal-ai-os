@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from synthia.models.gguf import MAX_TEXT_BYTES, context_length
+from synthia.models.gguf import MAX_ARRAY_DEPTH, MAX_TEXT_BYTES, context_length
 
 STRING = 8
 ARRAY = 9
@@ -48,6 +48,20 @@ def test_the_trained_context_is_read_past_the_values_before_it(
     path = written(tmp_path, gguf(ARCH, TOKENS, SCALES, CONTEXT) + b"\0" * 64)
 
     assert context_length(path) == 262_144
+
+
+def nested_arrays(depth: int) -> bytes:
+    return pair(
+        "x",
+        ARRAY,
+        struct.pack("<IQ", ARRAY, 1) * (depth - 1) + struct.pack("<IQ", UINT32, 0),
+    )
+
+
+def test_arrays_nested_to_the_limit_are_read_past(tmp_path: Path) -> None:
+    data = gguf(ARCH, nested_arrays(MAX_ARRAY_DEPTH), CONTEXT)
+
+    assert context_length(written(tmp_path, data)) == 262_144
 
 
 def test_a_64_bit_context_and_a_version_2_file_are_read(tmp_path: Path) -> None:
@@ -96,6 +110,7 @@ def test_a_file_that_does_not_say_gives_none(tmp_path: Path, data: bytes) -> Non
             id="a key longer than any real one",
         ),
         pytest.param(gguf(pair("x", 99, b"")), id="an unknown value type"),
+        pytest.param(gguf(ARCH, nested_arrays(5_000)), id="arrays nested 5,000 deep"),
         pytest.param(
             gguf(struct.pack("<Q", 2) + b"\xff\xfe" + struct.pack("<I", UINT32)),
             id="a key that is not UTF-8",

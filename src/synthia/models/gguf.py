@@ -29,6 +29,9 @@ SUPPORTED_VERSIONS: Final = frozenset({2, 3})
 # Keys and the architecture name are short; a longer one means a corrupt file,
 # and reading it would allocate whatever the length field claims.
 MAX_TEXT_BYTES: Final = 1 << 16
+# Skipping an array of arrays recurses once per level, so a damaged file
+# nested thousands deep would exhaust the stack.
+MAX_ARRAY_DEPTH: Final = 4
 
 _STRING: Final = 8
 _ARRAY: Final = 9
@@ -90,19 +93,22 @@ class _Header:
                 self._skip(kind)
         return None
 
-    def _skip(self, kind: int) -> None:
+    def _skip(self, kind: int, depth: int = 0) -> None:
         if kind in _SCALARS:
             self._skip_bytes(struct.calcsize(_SCALARS[kind]))
         elif kind == _STRING:
             self._skip_bytes(self._integer("<Q"))
         elif kind == _ARRAY:
+            if depth == MAX_ARRAY_DEPTH:
+                message = f"GGUF arrays nested deeper than {MAX_ARRAY_DEPTH}"
+                raise _MalformedError(message)
             item = self._integer("<I")
             count = self._integer("<Q")
             if item in _SCALARS:
                 self._skip_bytes(struct.calcsize(_SCALARS[item]) * count)
             else:
                 for _ in range(count):
-                    self._skip(item)
+                    self._skip(item, depth + 1)
         else:
             message = f"unknown GGUF value type {kind}"
             raise _MalformedError(message)
