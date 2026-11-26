@@ -15,7 +15,11 @@ All notable changes are recorded here. The format follows
   nothing on a second run. A config it cannot read as that agent's JSON or
   TOML is refused and left byte for byte as it was. Claude Code is changed
   through its own `claude mcp add --scope user`; without `claude` on PATH the
-  exact command is printed instead. Installing shares nothing: what the agent
+  exact command is printed instead. Claude Code's `.claude.json` is read from
+  `CLAUDE_CONFIG_DIR` and Codex's config from `CODEX_HOME` when they are set.
+  The preview shows only the lines that change, and hides every value of
+  Claude Desktop's config outside `mcpServers` and every `env` or `headers`
+  value of other servers. Installing shares nothing: what the agent
   may see is still set in `SYNTHIA_HOME/mcp_hosts.toml` and by
   `synthia consent grant --host <agent> --private`, as the command prints.
 - `synthia doctor` names the microphone and speaker SYNTHIA would use and the
@@ -47,6 +51,21 @@ All notable changes are recorded here. The format follows
   `synthia keys remove <provider>` deletes it. Only the names of stored keys
   are written to disk, in `SYNTHIA_HOME/keys.json`; with none stored, the key
   store is never opened.
+- A chat now asks before its text first goes to a remote provider:
+  `/remote on` and `synthia chat --remote` ask `send what you type in chats
+  to <provider> at <address>?`, only `y` or `yes` is a yes, and the answer is
+  saved in `SYNTHIA_HOME/consent.json` either way. The yes is for that
+  provider at that address, so a changed `base_url` asks again. Every request
+  is checked on its way out, and one without a yes stays on the machine, with
+  a note in the chat. `synthia consent grant <provider>` and
+  `synthia consent revoke <provider>` decide from the terminal, from the next
+  request, and `synthia consent list` shows each decision and when it was
+  made. A damaged consent file lets nothing leave and is reported.
+- `synthia consent grant <provider> --private` lets passages from private
+  folders, and turns of chats that read private text, go to that provider
+  with the chat. Without it a chat that read private text stays on the
+  machine until `/reset`, as before. `synthia consent revoke <provider>
+  --private` takes back only that.
 - `SYNTHIA_BRAIN=remote` starts every chat with the remote model on, as
   `synthia chat --remote` does; `synthia chat --no-remote` keeps one chat
   local. A turn still goes to the provider only with the person's consent for

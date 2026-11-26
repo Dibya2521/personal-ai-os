@@ -1,7 +1,10 @@
 # 0009. Self-contained: local first, outside services on command
 
 Status: accepted. Supersedes the routing rule of
-[0005](0005-model-gateway.md), which sent every request remote first.
+[0005](0005-model-gateway.md), which sent every request remote first. The
+option it rejected, a setting that turns remote on for every chat, is allowed
+by [0014](0014-any-provider-with-consent.md), which makes it act only while a
+recorded yes for the provider stands.
 
 ## Context
 

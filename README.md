@@ -79,6 +79,49 @@ model loaded for the next one. `uv run synthia status` shows it, and
 (`/private on` stops that), and `uv run synthia chat --resume` takes up the
 last one.
 
+## Use SYNTHIA your way
+
+**Local only, the default.** With a local model installed and nothing else
+set, every request goes to llama.cpp's server on 127.0.0.1, and nothing is
+sent to any model provider. No key, no network.
+
+**With your own key.** Any provider that speaks the OpenAI chat API, or
+Anthropic's Messages API, can be the remote model. OpenRouter and Anthropic are
+built in, and any other is a `[providers.<name>]` table in
+`SYNTHIA_HOME/providers.toml`. Keep its key in the system key store and pick
+it:
+
+```bash
+uv run synthia keys set anthropic          # asked without echo
+SYNTHIA_REMOTE=anthropic uv run synthia chat --remote
+```
+
+The chat asks before the first turn goes out, naming the provider and its
+address, and saves the answer. `SYNTHIA_BRAIN=remote` starts every chat this
+way. `uv run synthia consent list` shows every decision, and
+`uv run synthia consent revoke anthropic` takes one back from the next
+request. A chat that has read a passage from a private folder, or a turn of
+a private conversation, stays on the machine unless you also run
+`uv run synthia consent grant anthropic --private`.
+[`docs/providers.md`](docs/providers.md) covers providers and keys, and
+[`docs/consent.md`](docs/consent.md) covers consent and lists, mode by mode,
+exactly what leaves the machine and for whom.
+
+**Inside another agent.** Claude Code, Claude Desktop or Codex can search your
+memory and files, and ask SYNTHIA, through MCP:
+
+```bash
+uv run synthia install --for claude-code   # or claude-desktop, codex
+```
+
+It shows the change to the agent's config and asks first. The agent then sees
+nothing until you list what it may search in `SYNTHIA_HOME/mcp_hosts.toml`, as
+the command prints, and private text only after
+`uv run synthia consent grant --host claude-code --private`. What a host
+receives goes on to that agent's own model provider.
+[`docs/mcp-server.md`](docs/mcp-server.md) describes the tools and their
+limits.
+
 ## Configuration
 
 Every setting is an environment variable prefixed `SYNTHIA_`, documented in
@@ -244,8 +287,11 @@ that measures it, and why in
   rewrite the question and draft an answer to search for too, about 35 s on
   a laptop CPU, so only when asked.
 - **Private stays local.** A passage from a private folder is shown only to
-  a chat with a local model that takes tools, and that chat then stays on
-  the machine until `/reset`, whatever `/remote` says.
+  a chat that can keep it. A chat with a local model that takes tools can,
+  and then stays on the machine until `/reset`, whatever `/remote` says. A
+  chat whose remote provider has the person's
+  `synthia consent grant <provider> --private` can too, and may then go
+  remote.
 - **Measured before it is the default.** Following links between notes, a
   cross-encoder reranker and deep search were each built and measured on the
   same questions; none ranked reliably better, so none is the default.
