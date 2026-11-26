@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 type Vectors = NDArray[np.float32]
 
 _FIRST_CAPACITY: Final = 256
+# Similarities computed at once while pairing: 4 MiB of float32.
+_PAIR_BLOCK_COSINES: Final = 1 << 20
 _MICROSECONDS: Final = 1_000_000
 _EARLIEST: Final = np.iinfo(np.int64).min
 _LATEST: Final = np.iinfo(np.int64).max
@@ -137,15 +139,30 @@ class VectorSet:
     def close_pairs(self, at_least: float) -> list[tuple[int, int]]:
         """Return each pair of held ids at least ``at_least`` similar, closest first.
 
-        Time and memory grow with the square of the vectors held: about 12 MB
-        for 1,000.
+        Pairs equally close come in the order their vectors are held. Time
+        grows with the square of the vectors held; memory stays near one
+        block of ``_PAIR_BLOCK_COSINES`` similarities plus the pairs found.
         """
         held = self._vectors[: len(self._rows)]
-        rows, columns = np.triu_indices(len(held), k=1)
-        cosines = (held @ held.T)[rows, columns]
-        close = np.flatnonzero(cosines >= at_least)
-        close = close[np.argsort(-cosines[close], kind="stable")]
-        return [(int(self._ids[rows[i]]), int(self._ids[columns[i]])) for i in close]
+        count = len(held)
+        step = max(1, _PAIR_BLOCK_COSINES // max(count, 1))
+        firsts: list[NDArray[np.intp]] = []
+        seconds: list[NDArray[np.intp]] = []
+        cosines: list[Vectors] = []
+        for start in range(0, count, step):
+            block = held[start : start + step] @ held[start:].T
+            rows, columns = np.nonzero(block >= at_least)
+            after = columns > rows
+            rows, columns = rows[after], columns[after]
+            firsts.append(start + rows)
+            seconds.append(start + columns)
+            cosines.append(block[rows, columns])
+        if not cosines:
+            return []
+        first, second = np.concatenate(firsts), np.concatenate(seconds)
+        order = np.argsort(-np.concatenate(cosines), kind="stable")
+        ids = self._ids
+        return [(int(ids[first[i]]), int(ids[second[i]])) for i in order]
 
     def similarities(
         self,

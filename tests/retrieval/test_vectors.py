@@ -1,5 +1,6 @@
 import itertools
 import math
+import tracemalloc
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -10,6 +11,7 @@ from synthia.retrieval.vectors import VectorError, VectorSet
 MONDAY = datetime(2026, 9, 28, 9, 0, tzinfo=UTC)
 DAY = timedelta(days=1)
 HALF = 1 / math.sqrt(2)
+PAIRING_PEAK_BYTES = 24 << 20
 
 
 def unit(*numbers: float) -> np.ndarray[tuple[int], np.dtype[np.float32]]:
@@ -39,6 +41,47 @@ def test_close_pairs_come_closest_first_and_stop_at_the_line() -> None:
     assert vectors.close_pairs(0.0) == [(1, 3)]
     vectors.remove(3)
     assert vectors.close_pairs(0.0) == []
+
+
+def random_set(
+    count: int, dim: int, seed: int
+) -> tuple[VectorSet, np.ndarray[tuple[int, int], np.dtype[np.float32]]]:
+    rng = np.random.default_rng(seed)
+    held = rng.standard_normal((count, dim)).astype(np.float32)
+    held /= np.linalg.norm(held, axis=1, keepdims=True)
+    held[count // 2] = held[0]
+    held[count // 2 + 1] = held[0]
+    vectors = VectorSet(dim)
+    for id_, vector in enumerate(held):
+        vectors.add(id_, MONDAY, vector)
+    return vectors, held
+
+
+def test_close_pairs_across_blocks_match_every_pair_compared_at_once() -> None:
+    # 1,100 vectors pair in two blocks of rows; three identical vectors tie at 1.0.
+    vectors, held = random_set(1100, 8, seed=1)
+    rows, columns = np.triu_indices(len(held), k=1)
+    cosines = (held @ held.T)[rows, columns]
+    close = np.flatnonzero(cosines >= 0.8)
+    close = close[np.argsort(-cosines[close], kind="stable")]
+
+    pairs = vectors.close_pairs(0.8)
+
+    assert pairs == [(int(rows[i]), int(columns[i])) for i in close]
+    assert pairs[:3] == [(0, 550), (0, 551), (550, 551)]
+
+
+def test_close_pairs_memory_stays_near_one_block() -> None:
+    # Comparing all 4,000 at once peaked at 213.6 MiB of traced memory.
+    vectors, _ = random_set(4000, 384, seed=2)
+    tracemalloc.start()
+    try:
+        vectors.close_pairs(0.5)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < PAIRING_PEAK_BYTES
 
 
 def test_a_pair_exactly_on_the_line_is_close() -> None:
