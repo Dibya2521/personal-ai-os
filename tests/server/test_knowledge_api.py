@@ -327,8 +327,15 @@ async def test_a_daemon_without_an_embedding_model_has_no_knowledge(
         ("knowledge_index", {}),
         ("knowledge_search", {"query": "cat"}),
     ]
-    with private_daemon(keyed(tmp_path)):
-        errors = [await refused(tmp_path, method, params) for method, params in asked]
+    errors: list[RpcError] = []
+    # One connection for all five: each opening handshake can time out on a
+    # daemon starved of CPU, and five of them made this test fail under load.
+    with private_daemon(keyed(tmp_path)) as info:
+        async with client(info) as talk:
+            for method, params in asked:
+                with pytest.raises(RpcError) as raised:
+                    await talk.call(method, params)
+                errors.append(raised.value)
 
     assert {(error.code, str(error)) for error in errors} == {
         (NO_KNOWLEDGE, NOT_INDEXING)
