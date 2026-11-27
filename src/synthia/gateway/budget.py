@@ -14,7 +14,10 @@ A ledger's own writes first queue on a lock of its own. SQLite's busy wait is
 not a queue: a waiting writer retries on a backoff and can keep losing, so
 under load some of a hundred concurrent claims failed after the timeout.
 Queued on the lock they each get their turn, and the busy timeout is left to
-the rarer case of two ledgers, or two processes, writing at once.
+the rarer case of two ledgers, or two processes, writing at once. One of those
+can still keep losing to the other's queue; past the timeout its claim is
+refused with :class:`BudgetBusyError`, taking nothing, so the router can fall
+back to the local model as it does for any other gateway error.
 
 Days are UTC days because that is when the provider's counter resets; a local
 midnight would disagree with it for hours every day.
@@ -70,6 +73,17 @@ class BudgetExhaustedError(GatewayError):
         )
         self.provider = provider
         self.resets_at = resets_at
+
+
+class BudgetBusyError(GatewayError):
+    """Another process held the ledger past the busy timeout; nothing was taken."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(
+            f"the {provider} budget stayed locked by another process for "
+            f"{BUSY_TIMEOUT_S:g} s; nothing was taken"
+        )
+        self.provider = provider
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +149,8 @@ class BudgetLedger:
         Raises:
             BudgetExhaustedError: If today's cap is already reached. Nothing is
                 taken in that case.
+            BudgetBusyError: If another process kept the ledger locked for
+                ``BUSY_TIMEOUT_S``. Nothing is taken in that case either.
             KeyError: If ``provider`` has no cap configured.
         """
         return await asyncio.to_thread(self._claim, provider)
@@ -181,7 +197,12 @@ class BudgetLedger:
     ) -> BudgetStatus:
         connection = self._connect()
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as error:
+                if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                    raise BudgetBusyError(provider) from None
+                raise
             cap = self._cap(connection, provider, fallback)
             used = self._used(connection, provider, day)
             if used >= cap:

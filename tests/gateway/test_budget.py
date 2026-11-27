@@ -1,11 +1,12 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from synthia.gateway.budget import BudgetExhaustedError, BudgetLedger
+from synthia.gateway.budget import BudgetBusyError, BudgetExhaustedError, BudgetLedger
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -214,15 +215,37 @@ def test_two_ledgers_on_one_file_share_the_cap_under_contention(
     now = datetime(2026, 9, 23, tzinfo=UTC)
     ledgers = [ledger_at(path, now, cap=120)[0] for _ in range(2)]
 
-    def claim(index: int) -> bool:
+    def claim(index: int) -> str:
         try:
             asyncio.run(ledgers[index % 2].claim("openrouter"))
         except BudgetExhaustedError:
-            return False
-        return True
+            return "exhausted"
+        except BudgetBusyError:
+            return "busy"
+        return "granted"
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         outcomes = list(pool.map(claim, range(200)))
 
-    assert outcomes.count(True) == 120
-    assert asyncio.run(ledgers[0].status("openrouter")).used == 120
+    # A claim that lost to the other ledger past the timeout took nothing, so
+    # the cap is still reached as long as enough claims were left.
+    granted = outcomes.count("granted")
+    assert granted == min(120, 200 - outcomes.count("busy"))
+    assert asyncio.run(ledgers[0].status("openrouter")).used == granted
+
+
+def test_a_claim_another_process_keeps_locked_out_is_refused_and_takes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "gateway.db"
+    ledger, _ = ledger_at(path, datetime(2026, 9, 23, tzinfo=UTC), cap=5)
+    monkeypatch.setattr("synthia.gateway.budget.BUSY_TIMEOUT_S", 0.0)
+    other = sqlite3.connect(path, isolation_level=None)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        with pytest.raises(BudgetBusyError, match="openrouter budget stayed locked"):
+            asyncio.run(ledger.claim("openrouter"))
+    finally:
+        other.close()
+
+    assert asyncio.run(ledger.status("openrouter")).used == 0
