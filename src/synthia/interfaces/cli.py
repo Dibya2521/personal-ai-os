@@ -574,12 +574,11 @@ def budget(
 
 @app.command()
 def providers() -> None:
-    """List the remote providers: OpenRouter, built in, and SYNTHIA_HOME/providers.toml.
+    """List the remote providers: OpenRouter, Anthropic and those in providers.toml.
 
     The selected one is SYNTHIA_REMOTE, asked only after /remote on in a chat,
     with synthia chat --remote, or with SYNTHIA_BRAIN=remote. No part of a key
-    is ever shown. Exits 2
-    when providers.toml or SYNTHIA_REMOTE is invalid.
+    is ever shown. Exits 2 when providers.toml or SYNTHIA_REMOTE is invalid.
     """
     settings = _settings()
     try:
