@@ -27,7 +27,7 @@ from synthia.models.server import SERVICE_NAME
 from synthia.models.service import THREAD_NAME, LocalService, LocalSetup, find_local
 from tests.models import fake_llama_server
 from tests.models.test_gguf import STRING, UINT32, gguf, pair, text
-from tests.timing import HANG_TIMEOUT_S
+from tests.timing import CRASH_AFTER_SERVING_S, HANG_TIMEOUT_S
 
 URL = "https://example.com/file"
 TINY = Model(
@@ -228,7 +228,7 @@ def test_the_state_follows_the_server_from_loading_to_stopped(
 def test_a_crash_and_the_restart_are_told_in_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_EXIT_AFTER_S", "0.2")
+    monkeypatch.setenv("FAKE_EXIT_AFTER_S", CRASH_AFTER_SERVING_S)
     seen: list[ServiceEvent] = []
     service = service_at(tmp_path, RestartPolicy(backoff_initial_s=0.01))
     service.start(seen.append)

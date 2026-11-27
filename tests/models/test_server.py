@@ -26,7 +26,7 @@ from synthia.models.server import (
     new_key,
 )
 from tests.models import fake_llama_server
-from tests.timing import HANG_TIMEOUT_S
+from tests.timing import CRASH_AFTER_SERVING_S, HANG_TIMEOUT_S
 
 CONNECT_RACING_TIMEOUTS_S = (1e-4, 3e-4, 1e-3, 3e-3, 1e-2)
 POLLS_PER_TIMEOUT = 40
@@ -192,9 +192,19 @@ async def assert_refused(url: str) -> None:
 
 
 async def serve(server: LlamaServer) -> tuple[asyncio.Event, asyncio.Task[None]]:
+    """Start ``server`` and return once it is ready; raise what ended it first."""
     stop = asyncio.Event()
     task = asyncio.create_task(server.run(stop))
-    await asyncio.wait_for(server.ready.wait(), HANG_TIMEOUT_S)
+    ready = asyncio.create_task(server.ready.wait())
+    await asyncio.wait(
+        {ready, task}, timeout=HANG_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED
+    )
+    ready.cancel()
+    if task.done():
+        task.result()
+        pytest.fail("the server returned before it was ready")
+    if not server.ready.is_set():
+        raise TimeoutError
     return stop, task
 
 
@@ -311,7 +321,7 @@ async def test_a_server_that_never_gets_ready_is_stopped_after_the_timeout(
 async def test_a_crash_while_serving_is_raised_for_the_supervisor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_EXIT_AFTER_S", "0.2")
+    monkeypatch.setenv("FAKE_EXIT_AFTER_S", CRASH_AFTER_SERVING_S)
     async with httpx.AsyncClient() as client:
         server = fake_server(tmp_path, client)
         stop, task = await serve(server)
@@ -340,7 +350,7 @@ async def test_a_stop_during_loading_returns_without_serving(
 async def test_the_supervisor_restarts_a_crashed_server_on_a_new_port(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_EXIT_AFTER_S", "0.2")
+    monkeypatch.setenv("FAKE_EXIT_AFTER_S", CRASH_AFTER_SERVING_S)
     launches: list[Launch] = []
     relaunched = asyncio.Event()
 

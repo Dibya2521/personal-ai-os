@@ -37,6 +37,7 @@ from synthia.kernel.supervisor import RestartPolicy
 from tests.interfaces.daemons import private_daemon
 from tests.interfaces.test_chat import KEY, console, scripted, settings, thinking_then
 from tests.models.test_service import service_at, wait_until
+from tests.timing import CRASH_AFTER_SERVING_S
 
 AT = datetime(2026, 10, 2, 15, 15, tzinfo=UTC)
 runner = CliRunner()
@@ -414,7 +415,7 @@ def test_a_chat_leaves_a_trace_the_command_shows_without_the_key(home: Path) -> 
 def test_a_crashed_local_model_is_restarted_and_the_daemon_trace_shows_it(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_EXIT_AFTER_S", "0.2")
+    monkeypatch.setenv("FAKE_EXIT_AFTER_S", CRASH_AFTER_SERVING_S)
     service = service_at(home, RestartPolicy(backoff_initial_s=0.01))
 
     def restarted() -> bool:
