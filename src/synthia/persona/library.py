@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import tomllib
 from importlib.resources import files
+from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Annotated, Final, Self
 
@@ -31,7 +32,8 @@ from pydantic import (
     model_validator,
 )
 
-from synthia.kernel.errors import file_problems, shown, toml_problem
+from synthia.kernel.errors import ConfigError, file_problems, shown, toml_problem
+from synthia.kernel.files import read_config_text
 from synthia.persona.model import (
     DEFAULT_TEMPLATE,
     PHRASES,
@@ -45,7 +47,6 @@ from synthia.persona.model import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from importlib.resources.abc import Traversable
-    from pathlib import Path
 
 SUFFIX: Final = ".toml"
 
@@ -128,19 +129,19 @@ def _read(entries: Iterable[Traversable | Path]) -> dict[str, PersonaFile]:
     found: dict[str, PersonaFile] = {}
     for entry in entries:
         if entry.is_file() and entry.name.endswith(SUFFIX):
-            key = entry.name.removesuffix(SUFFIX)
-            found[key] = parse(_text(entry), entry.name)
+            text = _text(entry)
+            if text is not None:
+                found[entry.name.removesuffix(SUFFIX)] = parse(text, entry.name)
     return found
 
 
-def _text(entry: Traversable | Path) -> str:
-    # utf-8-sig drops the byte order mark Windows Notepad writes, which TOML
-    # would otherwise reject as "invalid statement at line 1, column 1".
-    try:
+def _text(entry: Traversable | Path) -> str | None:
+    if not isinstance(entry, Path):
         return entry.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError as error:
-        message = f"{entry.name} is not UTF-8 text; save it as UTF-8"
-        raise PersonaError(message) from error
+    try:
+        return read_config_text(entry)
+    except ConfigError as error:
+        raise PersonaError(str(error)) from None
 
 
 def builtin_files() -> dict[str, PersonaFile]:

@@ -29,7 +29,6 @@ import hashlib
 import logging
 import os
 import re
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Final
 
+from synthia.kernel.files import READ_FLAGS
 from synthia.knowledge.chunk import chunked
 from synthia.knowledge.model import DocumentKind
 from synthia.knowledge.store import Reading
@@ -232,20 +232,13 @@ class _SwappedError(OSError):
     """The walked path now leads to another file: a folder became a link."""
 
 
-if sys.platform == "win32":
-    _READ_FLAGS = os.O_RDONLY | os.O_BINARY
-else:
-    # A file swapped for a FIFO after the walk would block a plain open.
-    _READ_FLAGS = os.O_RDONLY | os.O_NONBLOCK
-
-
 def _read_walked(file: _File) -> tuple[bytes, int]:
     """Return at most ``MAX_FILE_BYTES + 1`` bytes of ``file``, and its size now.
 
     Raises:
         OSError: If it cannot be opened, or is no longer the file the walk saw.
     """
-    with os.fdopen(os.open(file.real, _READ_FLAGS), "rb") as handle:
+    with os.fdopen(os.open(file.real, READ_FLAGS), "rb") as handle:
         seen = os.fstat(handle.fileno())
         if (seen.st_dev, seen.st_ino) != file.identity or not S_ISREG(seen.st_mode):
             message = f"{file.real} is no longer the file walked"

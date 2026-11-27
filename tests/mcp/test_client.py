@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+import tracemalloc
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 
 from synthia.agent.tools import Effect, Reach, ToolError
 from synthia.kernel.errors import ConfigError
+from synthia.kernel.files import MAX_CONFIG_BYTES
 from synthia.mcp.client import (
     MAX_RESULT_CHARS,
     McpError,
@@ -357,6 +359,64 @@ def test_an_invalid_config_file_is_refused_with_its_path(
 
 # Longer than the 32 characters a name in an error may have.
 KEY_IN_FILE = "sk-test-0123456789abcdef0123456789abcdef"
+
+
+def test_an_oversized_config_file_is_refused_before_it_is_parsed(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mcp.toml"
+    padding = "#" * MAX_CONFIG_BYTES
+    text = f'[servers.notes]\ncommand = ["{KEY_IN_FILE}"]\n{padding}\n'
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=r"larger than 65,536 bytes") as raised:
+        load_config(path)
+
+    assert KEY_IN_FILE not in str(raised.value)
+
+
+def test_a_huge_config_file_is_refused_without_reading_it_whole(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mcp.toml"
+    path.write_bytes(b"#" * 10 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        with pytest.raises(ConfigError, match="larger than"):
+            load_config(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # Capped, the read holds 64 KiB; whole, it would hold the 10 MiB file.
+    assert peak < 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    ("data", "problem"),
+    [
+        (b"a = " + b"[" * 20_000, "nests too deeply"),
+        (b'[servers.notes]\ncommand = ["\xff"]\n', "is not UTF-8 text"),
+    ],
+    ids=["deep", "not-utf8"],
+)
+def test_an_unreadable_config_file_is_refused_with_why(
+    tmp_path: Path, data: bytes, problem: str
+) -> None:
+    path = tmp_path / "mcp.toml"
+    path.write_bytes(data)
+
+    with pytest.raises(ConfigError, match=problem):
+        load_config(path)
+
+
+def test_a_config_file_saved_by_notepad_with_a_byte_order_mark_loads(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mcp.toml"
+    path.write_bytes(b'\xef\xbb\xbf[servers.notes]\ncommand = ["x"]\n')
+
+    assert list(load_config(path)) == ["notes"]
 
 
 @pytest.mark.parametrize(

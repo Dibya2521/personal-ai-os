@@ -1,20 +1,35 @@
 """Writing a file so a reader sees the old content or the new, never half of it.
 
 A file that more than one process reads and rewrites is also guarded by a
-lock (:func:`held_lock`), so one process's rewrite never drops another's.
+lock (:func:`held_lock`), so one process's rewrite never drops another's. A
+settings file the person writes is read with a size cap
+(:func:`read_config_text`).
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Final
+
+from synthia.kernel.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+if sys.platform == "win32":
+    READ_FLAGS: Final = os.O_RDONLY | os.O_BINARY
+else:
+    # A path swapped for a FIFO would block a plain open until a writer came.
+    READ_FLAGS: Final = os.O_RDONLY | os.O_NONBLOCK
+
+MAX_CONFIG_BYTES: Final = 64 * 1024
+"""The most a settings file may hold: hundreds of tables of a few lines each."""
 NETWORK_DRIVE_PREFIX: Final = "\\\\"
 NT_PREFIX: Final = "\\??\\"
 
@@ -33,6 +48,39 @@ def on_network_drive(path: Path) -> bool:
     return path.drive.startswith(NETWORK_DRIVE_PREFIX) or str(path).startswith(
         NT_PREFIX
     )
+
+
+def read_config_text(path: Path, max_bytes: int = MAX_CONFIG_BYTES) -> str | None:
+    """Return the text of a settings file the person writes; None if there is none.
+
+    At most ``max_bytes`` + 1 bytes are read, so a huge file costs nothing to
+    refuse. The byte order mark Windows Notepad writes is dropped, as TOML
+    would reject it at line 1, column 1.
+
+    Raises:
+        ConfigError: If the file cannot be read, is larger than ``max_bytes``,
+            or is not UTF-8 text.
+    """
+    try:
+        with os.fdopen(os.open(path, READ_FLAGS), "rb") as file:
+            # A device such as CON or a FIFO would block the read forever.
+            if not S_ISREG(os.fstat(file.fileno()).st_mode):
+                message = f"{path} is not a regular file"
+                raise ConfigError(message)
+            data = file.read(max_bytes + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        message = f"{path} could not be read: {error.strerror}"
+        raise ConfigError(message) from None
+    if len(data) > max_bytes:
+        message = f"{path} is larger than {max_bytes:,} bytes, the most it may be"
+        raise ConfigError(message)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        message = f"{path} is not UTF-8 text; save it as UTF-8"
+        raise ConfigError(message) from None
 
 
 class LockError(OSError):

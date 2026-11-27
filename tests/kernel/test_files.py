@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from synthia.kernel.files import LockError, held_lock, write_text_atomic
+from synthia.kernel.errors import ConfigError
+from synthia.kernel.files import (
+    LockError,
+    held_lock,
+    read_config_text,
+    write_text_atomic,
+)
 
 SHORT_WAIT_S = 0.05
 CHILD_START_S = 60.0
@@ -122,3 +128,12 @@ def test_a_failed_replace_leaves_the_old_file_whole(
 
     assert target.read_text(encoding="utf-8") == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["file.json"]
+
+
+def test_a_device_in_place_of_a_settings_file_is_refused_unread() -> None:
+    # CON or a FIFO would block the read for good; the null device answers at
+    # once, so a reader that skipped the check would return "" instead.
+    device = Path("NUL" if sys.platform == "win32" else "/dev/null")
+
+    with pytest.raises(ConfigError, match="is not a regular file"):
+        read_config_text(device)

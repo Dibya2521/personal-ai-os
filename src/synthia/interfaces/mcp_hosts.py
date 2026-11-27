@@ -28,10 +28,10 @@ from pydantic import (
 
 from synthia.kernel.consent import PROVIDER_NAME, ConsentBook, Host, Scope
 from synthia.kernel.errors import ConfigError, file_problems, toml_problem
+from synthia.kernel.files import read_config_text
 from synthia.knowledge.model import MAX_SOURCE_NAME, MAX_SOURCES
 
 HOSTS_FILE: Final = Path("mcp_hosts.toml")
-MAX_HOSTS_BYTES: Final = 65_536
 
 logger = logging.getLogger(__name__)
 
@@ -61,27 +61,22 @@ def load_hosts(path: Path) -> dict[str, HostEntry]:
     Raises:
         ConfigError: If the file is too large, not TOML, or does not fit the shape.
     """
-    try:
-        with path.open("rb") as file:
-            data = file.read(MAX_HOSTS_BYTES + 1)
-    except FileNotFoundError:
+    text = read_config_text(path)
+    if text is None:
         return {}
-    except OSError as error:
-        message = f"cannot read {path}: {error.strerror}"
-        raise ConfigError(message) from None
-    if len(data) > MAX_HOSTS_BYTES:
-        message = f"{path} is larger than {MAX_HOSTS_BYTES} bytes"
-        raise ConfigError(message)
     try:
-        return _HostsFile.model_validate(tomllib.loads(data.decode())).hosts
+        return _HostsFile.model_validate(tomllib.loads(text)).hosts
     except ValidationError as error:
         message = f"{path} is not a valid list of MCP hosts: {file_problems(error)}"
         raise ConfigError(message) from None
     except tomllib.TOMLDecodeError as error:
         message = f"{path} is not a valid list of MCP hosts: {toml_problem(error)}"
         raise ConfigError(message) from None
-    except (UnicodeDecodeError, RecursionError) as error:
-        message = f"{path} is not a valid list of MCP hosts: {error}"
+    except (RecursionError, ValueError):
+        message = (
+            f"{path} cannot be read: it nests too deeply or holds a number "
+            "with too many digits"
+        )
         raise ConfigError(message) from None
 
 

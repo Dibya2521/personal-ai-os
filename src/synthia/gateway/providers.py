@@ -33,6 +33,7 @@ from synthia.kernel.errors import (
     shown,
     toml_problem,
 )
+from synthia.kernel.files import read_config_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -48,7 +49,6 @@ APP_URL: Final = "https://github.com/Dibya2521/personal-ai-os"
 APP_TITLE: Final = "SYNTHIA"
 
 PROVIDERS_FILE: Final = Path("providers.toml")
-MAX_PROVIDERS_FILE_BYTES: Final = 64 * 1024
 PROVIDER_NAME_RULE: Final = (
     "a provider name is 1 to 32 lowercase letters, digits and hyphens, "
     "starting with a letter or a digit"
@@ -249,11 +249,11 @@ def load_providers(home: Path) -> dict[str, RemoteProvider]:
 
     Raises:
         ConfigError: If the file cannot be read, is larger than
-            ``MAX_PROVIDERS_FILE_BYTES``, is not UTF-8 TOML, does not fit the
+            ``MAX_CONFIG_BYTES``, is not UTF-8 TOML, does not fit the
             shape of :class:`ProviderEntry`, or redefines a built-in name.
     """
     path = home / PROVIDERS_FILE
-    text = _read(path)
+    text = read_config_text(path)
     entries = {} if text is None else _parse(path, text)
     redefined = sorted(BUILT_IN.keys() & entries.keys())
     if redefined:
@@ -264,30 +264,6 @@ def load_providers(home: Path) -> dict[str, RemoteProvider]:
         raise ConfigError(message)
     added = {name: entry.provider(name) for name, entry in entries.items()}
     return dict(BUILT_IN) | added
-
-
-def _read(path: Path) -> str | None:
-    try:
-        with path.open("rb") as file:
-            data = file.read(MAX_PROVIDERS_FILE_BYTES + 1)
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        message = f"{path} could not be read: {error.strerror}"
-        raise ConfigError(message) from None
-    if len(data) > MAX_PROVIDERS_FILE_BYTES:
-        message = (
-            f"{path} is larger than {MAX_PROVIDERS_FILE_BYTES:,} bytes, "
-            "the most a provider list may be"
-        )
-        raise ConfigError(message)
-    try:
-        # utf-8-sig drops the byte order mark Windows Notepad writes, which
-        # TOML would otherwise reject at line 1, column 1.
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        message = f"{path} is not UTF-8 text; save it as UTF-8"
-        raise ConfigError(message) from None
 
 
 def _parse(path: Path, text: str) -> dict[str, ProviderEntry]:

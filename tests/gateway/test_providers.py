@@ -20,7 +20,6 @@ from synthia.gateway.providers import (
     DEFAULT_DAILY_CAP,
     DEFAULT_REQUESTS_PER_MINUTE,
     MAX_INT32,
-    MAX_PROVIDERS_FILE_BYTES,
     OPENROUTER,
     OPENROUTER_FREE,
     PROVIDERS_FILE,
@@ -35,6 +34,7 @@ from synthia.kernel.bus import Event
 from synthia.kernel.config import Settings, load_settings
 from synthia.kernel.consent import PROVIDER_NAME
 from synthia.kernel.errors import HIDDEN_NAME, ConfigError
+from synthia.kernel.files import MAX_CONFIG_BYTES
 from tests.consenting import grant
 from tests.models.test_service import service_at
 
@@ -278,7 +278,7 @@ def test_a_bad_file_names_the_problem_and_never_a_value(
 
 
 def test_an_oversized_file_is_refused_before_it_is_parsed(tmp_path: Path) -> None:
-    padding = "#" * MAX_PROVIDERS_FILE_BYTES
+    padding = "#" * MAX_CONFIG_BYTES
     written(tmp_path, f'[providers.x]\nmodel = "{PLANTED}"\n{padding}\n')
 
     with pytest.raises(ConfigError, match=r"larger than 65,536 bytes") as raised:

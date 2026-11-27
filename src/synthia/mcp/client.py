@@ -36,6 +36,7 @@ from synthia.kernel.errors import (
     file_problems,
     toml_problem,
 )
+from synthia.kernel.files import read_config_text
 from synthia.kernel.jsonrpc import ConnectionClosedError, Peer, RpcError
 from synthia.mcp.stdio import Lines, line_sender
 from synthia.tools.process_tree import ProcessTree
@@ -87,22 +88,27 @@ def load_config(path: Path) -> dict[str, ServerConfig]:
     """Return the servers listed in ``path``; none if the file does not exist.
 
     Raises:
-        ConfigError: If the file is not valid TOML or does not fit the shape.
+        ConfigError: If the file cannot be read, is too large, is not TOML or
+            does not fit the shape.
     """
-    if not path.is_file():
+    text = read_config_text(path)
+    if text is None:
         return {}
     try:
-        return _ConfigFile.model_validate(
-            tomllib.loads(path.read_text("utf-8"))
-        ).servers
+        return _ConfigFile.model_validate(tomllib.loads(text)).servers
     except ValidationError as error:
         message = f"{path} is not a valid MCP server list: {file_problems(error)}"
         raise ConfigError(message) from None
     except tomllib.TOMLDecodeError as error:
         message = f"{path} is not a valid MCP server list: {toml_problem(error)}"
         raise ConfigError(message) from None
-    except UnicodeDecodeError as error:
-        message = f"{path} is not a valid MCP server list: {error}"
+    # Deep nesting overflows tomllib's recursion; a number past Python's
+    # integer digit limit raises a plain ValueError.
+    except (RecursionError, ValueError):
+        message = (
+            f"{path} cannot be read: it nests too deeply or holds a number "
+            "with too many digits"
+        )
         raise ConfigError(message) from None
 
 

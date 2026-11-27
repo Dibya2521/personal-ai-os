@@ -18,7 +18,6 @@ from synthia.interfaces import mcp_server
 from synthia.interfaces.daemon_client import DaemonError
 from synthia.interfaces.mcp_hosts import (
     HOSTS_FILE,
-    MAX_HOSTS_BYTES,
     HostPolicy,
     load_hosts,
     policy_of,
@@ -42,6 +41,7 @@ from synthia.interfaces.mcp_server import (
 )
 from synthia.kernel.consent import ConsentBook, Host, Scope
 from synthia.kernel.errors import ConfigError
+from synthia.kernel.files import MAX_CONFIG_BYTES
 from synthia.kernel.jsonrpc import Params, RpcError
 from synthia.knowledge.tool import MAX_BODY_CHARS
 from synthia.mcp.client import (
@@ -410,7 +410,7 @@ BROKEN = {
     "an unknown key": b"[hosts.codex]\nshare = true\n",
     "memory as text": b'[hosts.codex]\nmemory = "true"\n',
     "an empty collection name": b'[hosts.codex]\ncollections = [""]\n',
-    "too large": b"#" * (MAX_HOSTS_BYTES + 1),
+    "too large": b"#" * (MAX_CONFIG_BYTES + 1),
     "nested past the stack": b"a = " + b"[" * 20_000,
 }
 

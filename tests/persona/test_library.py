@@ -4,6 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from synthia.kernel.files import MAX_CONFIG_BYTES
 from synthia.persona.library import PersonaLibrary, builtin_files, parse, resolve
 from synthia.persona.model import PHRASES, PersonaError
 
@@ -358,3 +359,12 @@ def test_any_blend_stays_between_its_lowest_and_highest_part(
     levels = [level for level, _ in parts]
     for trait in PHRASES:
         assert min(levels) <= getattr(mixed, trait) <= max(levels)
+
+
+def test_an_oversized_persona_file_is_refused_before_it_is_parsed(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path, "huge", traits_file("X", 0.5) + "#" * MAX_CONFIG_BYTES + "\n")
+
+    with pytest.raises(PersonaError, match=r"huge\.toml is larger than 65,536 bytes"):
+        PersonaLibrary(tmp_path)
