@@ -31,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from synthia.kernel.errors import file_problems, shown, toml_problem
 from synthia.persona.model import (
     DEFAULT_TEMPLATE,
     PHRASES,
@@ -69,7 +70,8 @@ class PersonaFile(BaseModel):
         unknown = sorted(set(traits or {}) - set(PHRASES))
         if unknown:
             message = (
-                f"no such trait: {', '.join(unknown)}; traits are {', '.join(PHRASES)}"
+                f"no such trait: {', '.join(map(shown, unknown))}; "
+                f"traits are {', '.join(PHRASES)}"
             )
             raise ValueError(message)
         return traits
@@ -84,7 +86,7 @@ class PersonaFile(BaseModel):
         unknown = sorted(set(parsed.get_identifiers()) - set(PLACEHOLDERS))
         if unknown:
             message = (
-                f"no such placeholder: {', '.join(f'${p}' for p in unknown)}; "
+                f"no such placeholder: {', '.join(f'${shown(p)}' for p in unknown)}; "
                 f"placeholders are {', '.join(f'${p}' for p in PLACEHOLDERS)}"
             )
             raise ValueError(message)
@@ -115,15 +117,11 @@ def parse(text: str, source: str) -> PersonaFile:
     try:
         return PersonaFile.model_validate(tomllib.loads(text))
     except tomllib.TOMLDecodeError as error:
-        message = f"{source} is not valid TOML: {error}"
-        raise PersonaError(message) from error
+        message = f"{source} is {toml_problem(error)}"
+        raise PersonaError(message) from None
     except ValidationError as error:
-        problems = "; ".join(
-            f"{'.'.join(map(str, e['loc'])) or 'file'}: {e['msg']}"
-            for e in error.errors()
-        )
-        message = f"{source} is not a valid persona: {problems}"
-        raise PersonaError(message) from error
+        message = f"{source} is not a valid persona: {file_problems(error)}"
+        raise PersonaError(message) from None
 
 
 def _read(entries: Iterable[Traversable | Path]) -> dict[str, PersonaFile]:

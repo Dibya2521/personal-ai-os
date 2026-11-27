@@ -353,3 +353,37 @@ def test_an_invalid_config_file_is_refused_with_its_path(
 
     with pytest.raises(ConfigError, match="is not a valid MCP server list"):
         load_config(path)
+
+
+# Longer than the 32 characters a name in an error may have.
+KEY_IN_FILE = "sk-test-0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'[servers.notes]\ncommand = ["x"]\nenvs = {{API_KEY = "{KEY_IN_FILE}"}}\n',
+        f'[servers.notes]\ncommand = "npx --token {KEY_IN_FILE}"\n',
+        f'[servers.notes]\ncommand = ["x"]\nenv = {{API_KEY = ["{KEY_IN_FILE}"]}}\n',
+        f'[servers."{KEY_IN_FILE}"]\ncommand = ["x"]\n',
+        f'[servers."{KEY_IN_FILE}"]\ncommand = ["x"]\n' * 2,
+    ],
+    ids=[
+        "misspelt-env",
+        "command-as-text",
+        "env-value-as-list",
+        "key-as-name",
+        "key-as-name-twice",
+    ],
+)
+def test_an_invalid_config_file_never_shows_a_value_from_it(
+    tmp_path: Path, text: str
+) -> None:
+    path = tmp_path / "mcp.toml"
+    path.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=r"servers\.|at line \d+") as raised:
+        load_config(path)
+
+    assert KEY_IN_FILE not in str(raised.value)
+    assert raised.value.__cause__ is None

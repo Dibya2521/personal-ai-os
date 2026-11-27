@@ -430,6 +430,30 @@ def test_a_broken_hosts_file_shows_every_host_nothing(
     assert str(tmp_path / HOSTS_FILE) in caplog.text
 
 
+KEY_IN_FILE = "sk-test-0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'[hosts.codex]\ncollections = "{KEY_IN_FILE}"\n',
+        f'[hosts.codex]\nshare = "{KEY_IN_FILE}"\n',
+        f'[hosts."{KEY_IN_FILE}"]\nmemory = true\n',
+        f'[hosts."{KEY_IN_FILE}"]\nmemory = true\n' * 2,
+    ],
+    ids=["collections-as-text", "unknown-key", "key-as-name", "key-as-name-twice"],
+)
+def test_a_broken_hosts_file_never_shows_a_value_from_it(
+    tmp_path: Path, text: str
+) -> None:
+    (tmp_path / HOSTS_FILE).write_text(text, encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=r"hosts\.|at line \d+") as raised:
+        load_hosts(tmp_path / HOSTS_FILE)
+
+    assert KEY_IN_FILE not in str(raised.value)
+
+
 async def test_a_revoke_takes_effect_on_the_next_call(tmp_path: Path) -> None:
     (tmp_path / HOSTS_FILE).write_text(
         '[hosts.codex]\ncollections = ["notes"]\n', encoding="utf-8"

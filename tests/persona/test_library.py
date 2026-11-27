@@ -275,6 +275,30 @@ def test_an_invalid_file_is_refused_with_its_name_and_the_problem(
     assert problem in str(caught.value)
 
 
+KEY_IN_FILE = "sk-test-0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        traits_file("X", 0.5) + f'"{KEY_IN_FILE}" = 0.5\n',
+        f'template = "${KEY_IN_FILE.replace("-", "_")}"\n' + traits_file("X", 0.5),
+        f'["{KEY_IN_FILE}"]\n' * 2,
+    ],
+    ids=["trait", "placeholder", "table-twice"],
+)
+def test_an_invalid_file_never_shows_a_long_name_from_it(
+    tmp_path: Path, text: str
+) -> None:
+    write(tmp_path, "broken", text)
+
+    with pytest.raises(PersonaError, match=r"broken\.toml") as caught:
+        PersonaLibrary(tmp_path)
+    shown = str(caught.value)
+    assert KEY_IN_FILE not in shown
+    assert KEY_IN_FILE.replace("-", "_") not in shown
+
+
 def test_a_user_template_with_every_placeholder_and_a_dollar_loads_and_renders(
     tmp_path: Path,
 ) -> None:

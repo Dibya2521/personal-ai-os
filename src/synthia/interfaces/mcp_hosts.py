@@ -27,7 +27,7 @@ from pydantic import (
 )
 
 from synthia.kernel.consent import PROVIDER_NAME, ConsentBook, Host, Scope
-from synthia.kernel.errors import ConfigError
+from synthia.kernel.errors import ConfigError, file_problems, toml_problem
 from synthia.knowledge.model import MAX_SOURCE_NAME, MAX_SOURCES
 
 HOSTS_FILE: Final = Path("mcp_hosts.toml")
@@ -74,12 +74,13 @@ def load_hosts(path: Path) -> dict[str, HostEntry]:
         raise ConfigError(message)
     try:
         return _HostsFile.model_validate(tomllib.loads(data.decode())).hosts
-    except (
-        tomllib.TOMLDecodeError,
-        ValidationError,
-        UnicodeDecodeError,
-        RecursionError,
-    ) as error:
+    except ValidationError as error:
+        message = f"{path} is not a valid list of MCP hosts: {file_problems(error)}"
+        raise ConfigError(message) from None
+    except tomllib.TOMLDecodeError as error:
+        message = f"{path} is not a valid list of MCP hosts: {toml_problem(error)}"
+        raise ConfigError(message) from None
+    except (UnicodeDecodeError, RecursionError) as error:
         message = f"{path} is not a valid list of MCP hosts: {error}"
         raise ConfigError(message) from None
 

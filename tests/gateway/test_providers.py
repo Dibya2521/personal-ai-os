@@ -19,7 +19,6 @@ from synthia.gateway.providers import (
     ANTHROPIC_OPUS,
     DEFAULT_DAILY_CAP,
     DEFAULT_REQUESTS_PER_MINUTE,
-    HIDDEN_NAME,
     MAX_INT32,
     MAX_PROVIDERS_FILE_BYTES,
     OPENROUTER,
@@ -35,7 +34,7 @@ from synthia.interfaces.cli import app
 from synthia.kernel.bus import Event
 from synthia.kernel.config import Settings, load_settings
 from synthia.kernel.consent import PROVIDER_NAME
-from synthia.kernel.errors import ConfigError
+from synthia.kernel.errors import HIDDEN_NAME, ConfigError
 from tests.consenting import grant
 from tests.models.test_service import service_at
 

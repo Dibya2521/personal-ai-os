@@ -11,7 +11,6 @@ only when remote is turned on in a chat (``/remote on`` or
 
 from __future__ import annotations
 
-import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +25,14 @@ from synthia.gateway.openai_compat import Dialect, Endpoint
 from synthia.gateway.types import ModelInfo
 from synthia.kernel.config import API_KEY_SUFFIX, ENV_PREFIX
 from synthia.kernel.consent import MAX_URL_LENGTH, PROVIDER_NAME, Provider
-from synthia.kernel.errors import ConfigError
+from synthia.kernel.errors import (
+    ConfigError,
+    Location,
+    file_problems,
+    plain_problem,
+    shown,
+    toml_problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -55,17 +61,11 @@ DEFAULT_DAILY_CAP: Final = 200
 MAX_INT32: Final = 2**31 - 1
 HTTPS: Final = "https"
 HTTP: Final = "http"
-SHOWN_NAME: Final = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-HIDDEN_NAME: Final = "<a name longer than 32 characters or with other characters>"
 REMOTE_KEY_HINT: Final = (
     "store the remote provider's key with synthia keys set <name>, or set it "
     "in .env as SYNTHIA_<NAME>_API_KEY, NAME being "
     "SYNTHIA_REMOTE in capitals with - as _ (SYNTHIA_OPENROUTER_API_KEY for the "
     "default, openrouter; SYNTHIA_OPENAI_API_KEY for a provider named openai)"
-)
-_PYDANTIC_VALUE_ERROR: Final = "Value error, "
-_TOML_POSITION: Final = re.compile(
-    r"\((?P<where>at line \d+, column \d+|at end of document)\)$"
 )
 
 
@@ -294,9 +294,7 @@ def _parse(path: Path, text: str) -> dict[str, ProviderEntry]:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        found = _TOML_POSITION.search(str(error))
-        where = "" if found is None else f" {found['where']}"
-        message = f"{path} is not valid TOML{where}"
+        message = f"{path} is {toml_problem(error)}"
         raise ConfigError(message) from None
     # Deep nesting overflows tomllib's recursion; a number past Python's
     # integer digit limit raises a plain ValueError.
@@ -309,29 +307,20 @@ def _parse(path: Path, text: str) -> dict[str, ProviderEntry]:
     try:
         return _ProvidersFile.model_validate(data).providers
     except ValidationError as error:
-        problems = "; ".join(
-            _problem(e["loc"], e["msg"].removeprefix(_PYDANTIC_VALUE_ERROR))
-            for e in error.errors(include_input=False, include_url=False)
-        )
+        problems = file_problems(error, _problem)
         message = f"{path} is not a valid provider list: {problems}"
         raise ConfigError(message) from None
 
 
-def _shown(name: int | str) -> str:
-    """Return a name from the file as it may be shown, a key pasted there never."""
-    text = str(name)
-    return text if SHOWN_NAME.fullmatch(text) else HIDDEN_NAME
-
-
-def _problem(loc: tuple[int | str, ...], message: str) -> str:
+def _problem(loc: Location, message: str) -> str:
     match loc:
         case ("providers", name, "[key]"):
-            return f"[providers.{_shown(name)}]: {PROVIDER_NAME_RULE}"
+            return f"[providers.{shown(name)}]: {PROVIDER_NAME_RULE}"
         case ("providers", name, *field) if field:
-            where = ".".join(map(_shown, field))
-            return f"[providers.{_shown(name)}] {where}: {message}"
+            where = ".".join(map(shown, field))
+            return f"[providers.{shown(name)}] {where}: {message}"
         case _:
-            return f"{'.'.join(map(_shown, loc)) or 'file'}: {message}"
+            return plain_problem(loc, message)
 
 
 def select_remote(settings: Settings) -> RemoteProvider:
@@ -345,7 +334,7 @@ def select_remote(settings: Settings) -> RemoteProvider:
     chosen = known.get(settings.remote)
     if chosen is None:
         message = (
-            f"SYNTHIA_REMOTE={_shown(settings.remote)} is not a provider; "
+            f"SYNTHIA_REMOTE={shown(settings.remote)} is not a provider; "
             f"the providers are {', '.join(known)}. Add one as a "
             f"[providers.<name>] table in {settings.home / PROVIDERS_FILE}"
         )

@@ -30,7 +30,12 @@ from synthia import __version__
 from synthia.agent.tools import TOOL_NAME, Effect, Reach, ToolError
 from synthia.gateway.types import ToolSpec
 from synthia.kernel.config import environment_without_own
-from synthia.kernel.errors import ConfigError, SynthiaError
+from synthia.kernel.errors import (
+    ConfigError,
+    SynthiaError,
+    file_problems,
+    toml_problem,
+)
 from synthia.kernel.jsonrpc import ConnectionClosedError, Peer, RpcError
 from synthia.mcp.stdio import Lines, line_sender
 from synthia.tools.process_tree import ProcessTree
@@ -90,9 +95,15 @@ def load_config(path: Path) -> dict[str, ServerConfig]:
         return _ConfigFile.model_validate(
             tomllib.loads(path.read_text("utf-8"))
         ).servers
-    except (tomllib.TOMLDecodeError, ValidationError, UnicodeDecodeError) as error:
+    except ValidationError as error:
+        message = f"{path} is not a valid MCP server list: {file_problems(error)}"
+        raise ConfigError(message) from None
+    except tomllib.TOMLDecodeError as error:
+        message = f"{path} is not a valid MCP server list: {toml_problem(error)}"
+        raise ConfigError(message) from None
+    except UnicodeDecodeError as error:
         message = f"{path} is not a valid MCP server list: {error}"
-        raise ConfigError(message) from error
+        raise ConfigError(message) from None
 
 
 @dataclass(slots=True)
