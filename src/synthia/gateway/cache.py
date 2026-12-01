@@ -19,6 +19,7 @@ import asyncio
 import dataclasses
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 from contextlib import aclosing
@@ -42,6 +43,8 @@ if TYPE_CHECKING:
 
     from synthia.gateway.protocol import ChatModel
     from synthia.gateway.types import ChatRequest, ModelInfo
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_TTL_S = 7 * 24 * 3600.0
 BUSY_TIMEOUT_S = 5.0
@@ -191,11 +194,15 @@ class CachingModel:
     async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatChunk]:
         """Yield a cached answer if there is one, otherwise the model's, storing it.
 
+        The cache is best effort: a database that refuses a read or a write,
+        such as one another process keeps locked past ``BUSY_TIMEOUT_S``, is
+        logged, and the model answers as if nothing were cached.
+
         Raises:
             GatewayError: Whatever the wrapped model raised; nothing is cached then.
         """
         key = request_key(self._inner.info.id, request)
-        cached = await self._cache.get(key)
+        cached = await self._lookup(key)
         if cached is not None:
             for chunk in _as_chunks(cached):
                 yield chunk
@@ -211,4 +218,14 @@ class CachingModel:
             response = join(seen)
         except IncompleteResponseError:
             return  # not whole, so not cached; judging it is the adapter's job
-        await self._cache.put(key, response)
+        try:
+            await self._cache.put(key, response)
+        except sqlite3.Error as error:
+            logger.warning("answer not cached: %s", error)
+
+    async def _lookup(self, key: str) -> ChatResponse | None:
+        try:
+            return await self._cache.get(key)
+        except sqlite3.Error as error:
+            logger.warning("cache not read, asking the model: %s", error)
+            return None

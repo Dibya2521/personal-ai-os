@@ -1,8 +1,10 @@
+import sqlite3
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
 
+from synthia.gateway import cache as cache_module
 from synthia.gateway.cache import CachingModel, ResponseCache, request_key
 from synthia.gateway.errors import ProviderError
 from synthia.gateway.protocol import collect
@@ -127,6 +129,28 @@ async def test_a_failed_stream_is_never_cached(tmp_path: Path) -> None:
             await collect(model.stream(ASK))
 
     assert inner.calls == 2
+
+
+async def test_a_locked_cache_never_stops_the_model_from_answering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    inner = Counting(PARIS)
+    model, clock = cached(tmp_path, inner)
+    await collect(model.stream(ASK))
+    clock.now += 3600.0
+    monkeypatch.setattr(cache_module, "BUSY_TIMEOUT_S", 0.0)
+    holder = sqlite3.connect(tmp_path / "cache.db", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        answer = await collect(model.stream(ASK))
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    assert answer.text == "Paris"
+    assert inner.calls == 2
+    assert "cache not read, asking the model: database is locked" in caplog.text
+    assert "answer not cached: database is locked" in caplog.text
 
 
 async def test_a_stream_its_listener_stopped_early_is_never_cached(
