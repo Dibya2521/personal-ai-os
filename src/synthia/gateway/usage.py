@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import time
 from contextlib import aclosing
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
 
     from synthia.gateway.protocol import ChatModel
     from synthia.gateway.types import ChatChunk, ChatRequest, ModelInfo, Usage
+
+logger = logging.getLogger(__name__)
 
 BUSY_TIMEOUT_S: Final = 5.0
 SPEED_DAYS: Final = 7
@@ -203,6 +206,11 @@ class AccountingModel:
     async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatChunk]:
         """Yield the wrapped model's answer, recording it once it is whole.
 
+        The record is best effort: the answer has been shown by then, so a
+        database that refuses the write, such as one another process keeps
+        locked past ``BUSY_TIMEOUT_S``, is logged and the call still counts as
+        finished.
+
         Raises:
             GatewayError: Whatever the wrapped model raised; nothing is recorded.
         """
@@ -219,7 +227,10 @@ class AccountingModel:
         seconds = self._clock() - started
         model = response.model or self._inner.info.id
         usage = response.usage
-        await self._log.record(model, usage, seconds)
+        try:
+            await self._log.record(model, usage, seconds)
+        except sqlite3.Error as error:
+            logger.warning("usage of %r not recorded: %s", model, error)
         await self._publish(
             UsageRecorded(
                 model=model,

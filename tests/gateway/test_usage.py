@@ -1,3 +1,4 @@
+import sqlite3
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -6,6 +7,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from synthia.gateway import usage as usage_module
 from synthia.gateway.errors import (
     AuthError,
     ConnectionFailedError,
@@ -151,6 +153,25 @@ async def test_failed_unfinished_or_interrupted_calls_are_not_recorded(
     await stream.aclose()
 
     assert [c.text for c in chunks] == ["hi"]
+    assert await log.today() == ()
+
+
+async def test_a_locked_database_never_ends_a_call_whose_answer_was_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    model, log, events = accounting(tmp_path, Answering("vendor/a"))
+    monkeypatch.setattr(usage_module, "BUSY_TIMEOUT_S", 0.0)
+    holder = sqlite3.connect(tmp_path / "gateway.db", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        chunks = await collect(model.stream(HELLO))
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    assert chunks.text == "hi"
+    assert [type(e) for e in events] == [UsageRecorded]
+    assert "usage of 'vendor/a' not recorded: database is locked" in caplog.text
     assert await log.today() == ()
 
 
