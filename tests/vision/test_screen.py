@@ -17,6 +17,7 @@ from synthia.vision.screen import (
 )
 
 if TYPE_CHECKING:
+    import tkinter as tk
     from collections.abc import Iterator
 
 windows_only = pytest.mark.skipif(
@@ -25,6 +26,7 @@ windows_only = pytest.mark.skipif(
 
 # Three distinct channels, so a capture that swapped red and blue would not match.
 PROBE_RGB = (0x12, 0xA4, 0xF0)
+PROBE_SHOWN_TIMEOUT_S = 30.0
 
 
 def test_region_refuses_an_empty_size() -> None:
@@ -93,22 +95,30 @@ def probe_window() -> Iterator[Region]:
     root.configure(bg="#{:02x}{:02x}{:02x}".format(*PROBE_RGB))
     # An alpha below 1 makes the window layered.
     root.tk.call("wm", "attributes", root, "-topmost", 1, "-alpha", 0.999)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        root.update()
-        if root.winfo_viewable():
-            break
-    place = _physical_rect(int(root.wm_frame(), 16))
-    # The compositor shows a new window frames after Tk maps it; more on a busy machine.
-    while time.monotonic() < deadline + 5:
-        root.update()
-        if np.all(capture(place).pixels == PROBE_RGB):
-            break
-        time.sleep(0.05)
     try:
-        yield place
+        yield _shown(root)
     finally:
         root.destroy()
+
+
+def _shown(root: tk.Tk) -> Region:
+    """The probe's place once all of it is on screen; a bound, not a timing.
+
+    The compositor shows a new window frames after Tk maps it, seconds later on
+    a busy machine (a full suite on 4 workers missed it after 10 s).
+    """
+    deadline = time.monotonic() + PROBE_SHOWN_TIMEOUT_S
+    while time.monotonic() < deadline and not root.winfo_viewable():
+        root.update()
+    place = _physical_rect(int(root.wm_frame(), 16))
+    shown = 0.0
+    while time.monotonic() < deadline:
+        root.update()
+        shown = float(np.all(capture(place).pixels == PROBE_RGB, axis=2).mean())
+        if shown == 1.0:
+            return place
+        time.sleep(0.05)
+    pytest.fail(f"the probe at {place} was {shown:.0%} on screen after the wait")
 
 
 @windows_only
