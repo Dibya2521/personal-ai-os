@@ -52,7 +52,8 @@ refined when its phase begins, and this file changes with it.
 Dependencies point down only. The kernel imports nothing else from the project.
 
 The packages built so far, top to bottom, are `interfaces`, `server`,
-`knowledge` and `memory` side by side, `retrieval`, `mcp`, `tools`, `agent`,
+`knowledge`, `memory`, `voice` and `vision` side by side, `retrieval`, `mcp`,
+`tools`, `agent`,
 `models`, `gateway`, `persona` and `kernel`, with `synthia.__main__`
 (`python -m synthia`) above them all.
 `server` is the daemon: it holds every conversation (`ChatSession`) apart

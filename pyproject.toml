@@ -127,7 +127,7 @@ layers = [
   "__main__",
   "interfaces",
   "server",
-  "knowledge | memory | voice",
+  "knowledge | memory | voice | vision",
   "retrieval",
   "mcp",
   "tools",
