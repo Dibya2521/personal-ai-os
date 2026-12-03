@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 from contextvars import copy_context
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -80,8 +81,10 @@ async def test_an_old_file_gains_the_mark_and_its_turns_read_as_not_confined(
 
     with closing(sqlite3.connect(path)) as opened:
         columns = [row[1] for row in opened.execute("PRAGMA table_info(turns)")]
-    assert columns.count("confined") == 1
-    assert [t.confined for t in await store.conversation(1)] == [False]
+    assert (columns.count("confined"), columns.count("screen")) == (1, 1)
+    assert [(t.confined, t.screen) for t in await store.conversation(1)] == [
+        (False, False)
+    ]
     chat = await kept(store, turn(PRIVATE, confined=True))
     assert [t.confined for t in await store.conversation(chat)] == [True]
 
@@ -125,6 +128,40 @@ def test_confined_turns_surface_only_for_a_latch_that_can_keep_private() -> None
         None,
         None,
     )
+
+
+SCREEN_TURN = Remembered(
+    2, 1, MONDAY, "my balance?", "9,412", confined=True, screen=True
+)
+
+
+def test_a_screen_turn_marks_the_latch_and_never_reaches_a_screenless_reader() -> None:
+    def shown(latch: Confinement, *, screen: bool) -> list[str]:
+        CONFINEMENT.set(latch)
+        found = surfaced([SCREEN_TURN], 2, lambda: True, screen=screen)
+        return [t.question for t in found]
+
+    own, host = Confinement(), Confinement()
+
+    assert copy_context().run(shown, own, screen=True) == ["my balance?"]
+    assert copy_context().run(shown, host, screen=False) == []
+    assert (own.saw_screen, own.reason) == (True, RECALLED_PRIVATE)
+    assert (host.saw_screen, host.reason) == (False, None)
+
+
+async def test_a_screen_turn_is_kept_marked_and_a_host_search_never_finds_it(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path / "memory.db")
+    screen_turn = replace(turn(PRIVATE, confined=True), screen=True)
+    chat = await kept(store, screen_turn)
+    tool = memory_tool(Recall(store), can_keep_private=lambda: True, screen=False)
+    CONFINEMENT.set(Confinement())
+
+    found = await tool.run(json.dumps({"query": "door code"}))
+
+    assert [t.screen for t in await store.conversation(chat)] == [True]
+    assert found == NOTHING_FOUND
 
 
 def test_a_left_out_turn_frees_its_place_for_the_next() -> None:

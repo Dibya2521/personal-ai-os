@@ -350,6 +350,7 @@ async def test_memory_turns_are_shown_by_day_with_confined_ones_counted() -> Non
         "until": None,
         "limit": 8,
         "private": False,
+        "screen": False,
     }
     text = text_of(result)
     assert "person: where is the kestrel\n  SYNTHIA: on the tower" in text

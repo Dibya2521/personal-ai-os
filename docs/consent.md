@@ -57,10 +57,17 @@ instead, before any rule about the remote's health, budget or rate, and the
 chat notes once
 `this turn stayed on this machine: the remote provider has no consent;
 /remote on asks again`. With no local model to take it, the request fails with
-that reason. It is never sent out. A request that holds an image of the
-screen, anywhere in its history, needs the `screen` yes too, and without it
-goes local the same way; with no local model it fails and names
-`synthia consent grant <provider> --screen`.
+that reason. It is never sent out. A chat that has held an image of the
+screen needs the `screen` yes too, for that turn and every later one until
+`/reset`, since an answer about the screen stays in the history after the
+image is trimmed away. Without it each request goes local the same way;
+with no local model it fails and names
+`synthia consent grant <provider> --screen`. The turns of such a chat are
+remembered as a private chat's are, and marked as the screen's: no fact is
+learned from them, a later chat that recalls or resumes one is held by both
+rules, the `private` yes and the `screen` yes
+([Private text in a chat](#private-text-in-a-chat)), and another agent
+never sees one, since a host is never granted the screen.
 
 ## Deciding from the terminal
 

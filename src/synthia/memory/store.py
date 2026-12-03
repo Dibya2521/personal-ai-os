@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS turns (
     persona TEXT NOT NULL,
     route TEXT NOT NULL,
     model TEXT NOT NULL,
-    confined INTEGER NOT NULL DEFAULT 0 CHECK (confined IN (0, 1))
+    confined INTEGER NOT NULL DEFAULT 0 CHECK (confined IN (0, 1)),
+    screen INTEGER NOT NULL DEFAULT 0 CHECK (screen IN (0, 1))
 )
 """,
     "CREATE INDEX IF NOT EXISTS turns_by_time ON turns(at)",
@@ -153,7 +154,14 @@ _CONFINED_COLUMN: Final = (
     "ALTER TABLE turns ADD COLUMN"
     " confined INTEGER NOT NULL DEFAULT 0 CHECK (confined IN (0, 1))"
 )
-_COLUMNS: Final = "t.id, t.conversation, t.at, t.question, t.answer, t.confined"
+# Likewise for screen: no chat held an image of the screen before it existed.
+_SCREEN_COLUMN: Final = (
+    "ALTER TABLE turns ADD COLUMN"
+    " screen INTEGER NOT NULL DEFAULT 0 CHECK (screen IN (0, 1))"
+)
+_COLUMNS: Final = (
+    "t.id, t.conversation, t.at, t.question, t.answer, t.confined, t.screen"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,8 +178,10 @@ class ToolUse:
 class Turn:
     """A finished turn, as it is remembered.
 
-    ``confined`` marks a turn of a chat that held private text: no fact is
-    learned from it, and only a chat that stays on this machine is shown it.
+    ``confined`` marks a turn of a chat that held private text or an image of
+    the screen: no fact is learned from it, and only a chat that stays on this
+    machine is shown it. ``screen`` marks, of those, a turn of a chat that
+    held the screen, which a chat shown it treats as having seen the screen.
     """
 
     question: str
@@ -182,13 +192,14 @@ class Turn:
     model: str
     tools: tuple[ToolUse, ...] = ()
     confined: bool = False
+    screen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Remembered:
     """A remembered turn: where and when it was, what was said, and its tool calls.
 
-    ``confined`` is as the turn was remembered (:class:`Turn`).
+    ``confined`` and ``screen`` are as the turn was remembered (:class:`Turn`).
     """
 
     id: int
@@ -198,6 +209,7 @@ class Remembered:
     answer: str
     tools: tuple[ToolUse, ...] = ()
     confined: bool = False
+    screen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,6 +500,8 @@ class MemoryStore:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(turns)")}
             if "confined" not in columns:
                 connection.execute(_CONFINED_COLUMN)
+            if "screen" not in columns:
+                connection.execute(_SCREEN_COLUMN)
 
     def _begin(self, persona: str, at: datetime) -> int:
         with self._opened() as connection:
@@ -502,7 +516,8 @@ class MemoryStore:
         with self._transaction() as connection:
             cursor = connection.execute(
                 "INSERT INTO turns (conversation, at, question, answer, calls,"
-                " persona, route, model, confined) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " persona, route, model, confined, screen)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     conversation,
                     _stamp(turn.at),
@@ -513,6 +528,7 @@ class MemoryStore:
                     mended(turn.route),
                     mended(turn.model),
                     int(turn.confined),
+                    int(turn.screen),
                 ),
             )
             turn_id = int(cursor.lastrowid or 0)
@@ -660,10 +676,10 @@ class MemoryStore:
     @staticmethod
     def _remembered(
         connection: sqlite3.Connection,
-        rows: Iterable[tuple[int, int, str, str, str, int]],
+        rows: Iterable[tuple[int, int, str, str, str, int, int]],
     ) -> list[Remembered]:
         found: list[Remembered] = []
-        for turn_id, conversation, at, question, answer, confined in rows:
+        for turn_id, conversation, at, question, answer, confined, screen in rows:
             uses = connection.execute(
                 "SELECT name, arguments, result, ok FROM tool_calls"
                 " WHERE turn = ? ORDER BY position",
@@ -678,6 +694,7 @@ class MemoryStore:
                     answer,
                     tuple(ToolUse(n, a, r, bool(ok)) for n, a, r, ok in uses),
                     confined=bool(confined),
+                    screen=bool(screen),
                 )
             )
         return found

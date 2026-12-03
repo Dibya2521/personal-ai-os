@@ -424,6 +424,8 @@ class ChatSession:
         if self.turning:
             raise TurnRunningError(TURN_RUNNING)
         searching = self._deep_search() if deep else None
+        if any(image.screen for image in images):
+            self.confinement.see_screen()
         self._turns += 1
         try:
             async with aclosing(
@@ -480,7 +482,10 @@ class ChatSession:
                 report.route,
                 report.model,
                 tuple(taken.uses),
-                confined=report.confined,
+                # Kept like private text: nothing is learned from it, and
+                # recalling it keeps the recalling chat on this machine.
+                confined=report.confined or self.confinement.saw_screen,
+                screen=self.confinement.saw_screen,
             )
         )
         yield report

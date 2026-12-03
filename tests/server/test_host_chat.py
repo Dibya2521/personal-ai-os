@@ -112,6 +112,28 @@ async def test_shared_memory_still_hides_turns_of_private_chats(
     assert "on day 5" not in shown
 
 
+async def test_a_private_grant_shows_private_turns_but_never_screen_turns(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path / MEMORY_FILE)
+    for day, screen in ((3, False), (5, True)):
+        at = dt.datetime(2026, 11, day, 12, tzinfo=dt.UTC)
+        said = f"the kestrel was here on day {day}"
+        turn = Turn(
+            "kestrel?", said, at, "synthia", "local", "m", confined=True, screen=screen
+        )
+        await store.add_turn(await store.begin_conversation("synthia", at), turn)
+    model = Local(calls(("search_memory", '{"query": "kestrel"}')), says("Day 3."))
+
+    await chat_in_daemon(
+        tmp_path, model, {"text": "kestrel?", "memory": True, "private": True}
+    )
+
+    shown = repr(model.requests[1].messages)
+    assert "on day 3" in shown
+    assert "on day 5" not in shown
+
+
 async def test_a_chat_that_runs_past_the_deadline_ends_with_what_it_has(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

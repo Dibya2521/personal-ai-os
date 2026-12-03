@@ -342,7 +342,12 @@ class Host:
                 )
             )
         if self.memory is not None and shared.memory:
-            tools.add(memory_tool(self.memory, can_keep_private=can_keep_private))
+            # A host is never granted the screen (synthia consent grant --host).
+            tools.add(
+                memory_tool(
+                    self.memory, can_keep_private=can_keep_private, screen=False
+                )
+            )
         session = ChatSession(
             self.gateway.model,
             self.library,

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -9,6 +10,7 @@ from synthia.agent.tools import Effect, FunctionTool, Reach, Toolbox
 from synthia.agent.trace import Trace, TurnBegan, read_trace
 from synthia.gateway.assemble import Gateway
 from synthia.gateway.router import Remote, Route, Router, RouteReason
+from synthia.gateway.types import ImagePart
 from synthia.gateway.usage import UsageLog
 from synthia.kernel.config import Settings
 from synthia.kernel.consent import ConsentBook
@@ -125,6 +127,53 @@ async def test_reading_private_text_keeps_the_chat_local_until_reset(
     assert kept == {PRIVATE_QUESTION: True, "thanks": True, "hello": False}
 
 
+async def test_a_chat_that_saw_the_screen_is_remembered_as_confined_until_reset(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path / "memory.db")
+    chat = ChatSession(
+        Scripted(says("a bank page"), says("9,412"), says("hi")),
+        PersonaLibrary(),
+        "synthia",
+        memory=Remembering(Recall(store)),
+    )
+    screen = ImagePart(b"\x89PNG\r\n\x1a\n", "image/png", screen=True)
+
+    async for _ in chat.turn("what is on it?", screen):
+        pass
+    await reported(chat, "and the balance?")
+    saw = chat.confinement.saw_screen
+    chat.reset()
+    await reported(chat, "hello")
+
+    assert (saw, chat.confinement.saw_screen) == (True, False)
+    kept = {t.question: (t.confined, t.screen) for t in await store.search("")}
+    assert kept == {
+        "what is on it?": (True, True),
+        "and the balance?": (True, True),
+        "hello": (False, False),
+    }
+
+
+async def test_an_image_the_person_attached_does_not_confine_the_chat(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path / "memory.db")
+    chat = ChatSession(
+        Scripted(says("a cat")),
+        PersonaLibrary(),
+        "synthia",
+        memory=Remembering(Recall(store)),
+    )
+    photo = ImagePart(b"\x89PNG\r\n\x1a\n", "image/png")
+
+    async for _ in chat.turn("what is this?", photo):
+        pass
+
+    assert not chat.confinement.saw_screen
+    assert [t.confined for t in await store.search("")] == [False]
+
+
 async def test_each_chat_puts_its_own_latch_in_context() -> None:
     private = reading(Scripted(calls(("read_note", "{}")), says("4021")))
     other = reading(Scripted(says("hello")))
@@ -210,6 +259,23 @@ async def test_a_resumed_private_conversation_confines_the_chat(
     assert routes.decision is not None
     assert routes.decision.reason is RouteReason.CONFINED
     assert (report.confined, remote.calls) == (True, 0)
+
+
+async def test_a_resumed_screen_conversation_marks_the_chat_as_seeing_it(
+    tmp_path: Path, setup: Setup
+) -> None:
+    store = MemoryStore(tmp_path / "memory.db")
+    chat = await store.begin_conversation("SYNTHIA", MONDAY)
+    seen = Turn("what is on it?", "a bank page", MONDAY, "SYNTHIA", "local", "m")
+    await store.add_turn(chat, replace(seen, confined=True, screen=True))
+    remote, local, routes = Fake(REMOTE), Fake(LOCAL), LastRoute()
+    router = Router(local, Remote(remote, setup.health, consented, OPENROUTER), routes)
+    talk = conversation(tmp_path, router, routes, Remembering(Recall(store)))
+
+    reply = await talk.resume()
+
+    assert reply.errors == ()
+    assert talk.session.confinement.saw_screen
 
 
 @pytest.mark.parametrize("confined", [True, False])

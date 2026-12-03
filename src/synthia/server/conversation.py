@@ -460,6 +460,8 @@ class Conversation:
                 memory.begin_again()
                 return error(PRIVATE_NEEDS_LOCAL)
             self.session.confinement.confine(RESUMED_PRIVATE)
+        if any(turn.screen for turn in earlier.turns):
+            self.session.confinement.see_screen()
         kept = self.session.resume(earlier.turns, earlier.persona)
         when = earlier.turns[-1].at.astimezone().strftime("%Y-%m-%d %H:%M")
         resumed = (

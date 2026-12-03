@@ -401,6 +401,8 @@ class Exposure:
                     "until": None if asked.until is None else asked.until.isoformat(),
                     "limit": MAX_FOUND,
                     "private": policy.private,
+                    # A host is never granted the screen.
+                    "screen": False,
                 },
             ),
         )

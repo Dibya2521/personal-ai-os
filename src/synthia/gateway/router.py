@@ -45,7 +45,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from synthia.gateway.circuit import CircuitBreakerModel, CircuitState
-from synthia.gateway.confinement import confined
+from synthia.gateway.confinement import confined, saw_screen
 from synthia.gateway.errors import (
     GatewayError,
     LocalUnavailableError,
@@ -182,7 +182,7 @@ def _held_by_consent(
     provider = remote.receiver.name
     if not remote.allows(Scope.CHAT):
         return RouteReason.NO_CONSENT, NO_CONSENT.format(provider=provider)
-    if request.has_screen and not remote.allows(Scope.SCREEN):
+    if (request.has_screen or saw_screen()) and not remote.allows(Scope.SCREEN):
         why = NO_SCREEN_CONSENT.format(provider=provider)
         return RouteReason.NO_SCREEN_CONSENT, why
     return None

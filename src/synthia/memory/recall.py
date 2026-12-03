@@ -54,20 +54,30 @@ def cannot_keep_private() -> bool:
 
 
 def surfaced(
-    turns: Sequence[Remembered], most: int, can_keep_private: Callable[[], bool]
+    turns: Sequence[Remembered],
+    most: int,
+    can_keep_private: Callable[[], bool],
+    *,
+    screen: bool = True,
 ) -> list[Remembered]:
     """Return up to ``most`` of ``turns`` that the running chat may read.
 
     A confined turn is kept only in a chat's turn whose latch is in context
-    and when ``can_keep_private``; the latch is then closed if one is returned.
-    Otherwise confined turns are left out.
+    and when ``can_keep_private``; the latch is then closed if one is returned,
+    and marked as having seen the screen if a turn of a screen chat is.
+    Otherwise confined turns are left out. ``screen`` False leaves out turns
+    of screen chats in any case, for a chat whose answer goes where the screen
+    may never go.
     """
+    allowed = [turn for turn in turns if screen or not turn.screen]
     latch = CONFINEMENT.get()
     if latch is None or not can_keep_private():
-        return [turn for turn in turns if not turn.confined][:most]
-    shown = list(turns[:most])
+        return [turn for turn in allowed if not turn.confined][:most]
+    shown = allowed[:most]
     if any(turn.confined for turn in shown):
         latch.confine(RECALLED_PRIVATE)
+    if any(turn.screen for turn in shown):
+        latch.see_screen()
     return shown
 
 
@@ -110,11 +120,13 @@ def memory_tool(
     zone: Callable[[], tzinfo | None] = local_zone,
     *,
     can_keep_private: Callable[[], bool] = cannot_keep_private,
+    screen: bool = True,
 ) -> FunctionTool:
     """Return the tool that searches what ``recall`` remembers.
 
     ``can_keep_private`` says whether a chat could go on once it holds private
-    text, which decides whether turns of private chats are shown.
+    text, which decides whether turns of private chats are shown; ``screen``
+    False never shows turns of chats that held the screen (:func:`surfaced`).
     """
 
     async def search_memory(
@@ -142,7 +154,9 @@ def memory_tool(
         local = zone()
         start, end = day_range(since, until, local)
         found = await recall.find(query, since=start, until=end, limit=MAX_FOUND)
-        turns = surfaced([r.turn for r in found], MAX_FOUND, can_keep_private)
+        turns = surfaced(
+            [r.turn for r in found], MAX_FOUND, can_keep_private, screen=screen
+        )
         if not turns:
             return NOTHING_FOUND
         return "\n".join(shown(turn, local) for turn in turns)

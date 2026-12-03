@@ -31,7 +31,7 @@ logging mode, so a reader never waits for a writer. Times are stored in UTC.
 | Table | One row per | Holds |
 | --- | --- | --- |
 | `conversations` | chat | when it started and its persona; made at the chat's first remembered turn |
-| `turns` | finished turn | the question and the answer whole, when it was asked, the persona, the route and the model, the tool calls' names and arguments as one text cut to 2,000 characters, which is all the full-text index sees of them, and `confined`, 1 when the chat held private text (see [Private text](#private-text)) |
+| `turns` | finished turn | the question and the answer whole, when it was asked, the persona, the route and the model, the tool calls' names and arguments as one text cut to 2,000 characters, which is all the full-text index sees of them, and `confined`, 1 when the chat held private text or an image of the screen, and `screen`, 1 when it held the screen (see [Private text](#private-text)) |
 | `tool_calls` | tool call | its name, arguments and result, each cut to 2,000 characters, and whether it succeeded |
 | `turns_text`, `facts_text` | turn, fact | full-text indexes (SQLite FTS5, Porter stemming), kept in step by triggers |
 | `turn_vectors` | turn | the vector of the question's meaning, and the embedding model that made it |
@@ -217,6 +217,14 @@ cannot leave through memory either:
 - `synthia chat --resume` takes up such a conversation only with a local
   model that takes tools, and the resumed chat is confined. Without one it
   refuses and says why, and the chat starts a conversation of its own.
+
+A chat that has held an image of the screen has its turns remembered with
+`confined` set as well, and `screen` too, so an answer about the screen is
+kept the same way. While it runs, and in any later chat that recalls or
+resumes one of its turns, the chat is also held by the provider's `screen`
+consent ([Consent](consent.md#asking-a-provider)); another agent's search
+never shows such a turn. A memory file made before the mark gains the
+`screen` column at 0, since no chat could hold the screen then.
 
 A memory file made before turns could be marked gains the `confined` column
 when it is opened; its turns are 0, since no chat could read private text

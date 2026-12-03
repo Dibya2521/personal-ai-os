@@ -3,13 +3,16 @@ from pathlib import Path
 
 import pytest
 
+from synthia.gateway.confinement import CONFINEMENT, Confinement
 from synthia.gateway.errors import LocalUnavailableError
 from synthia.gateway.protocol import collect
 from synthia.gateway.router import Remote, Route, Router, RouteReason
 from synthia.gateway.types import ChatRequest, ImagePart, Message
 from synthia.kernel.consent import Scope
+from synthia.memory.recall import surfaced
 from tests.consenting import OPENROUTER, consented
 from tests.gateway.test_router import LOCAL, REMOTE, Fake, Setup
+from tests.memory.test_confined import SCREEN_TURN
 
 SEEING_REMOTE = replace(REMOTE, vision=True)
 PNG = b"\x89PNG\r\n\x1a\nnot decoded here"
@@ -123,6 +126,50 @@ async def test_a_screen_image_earlier_in_the_chat_still_holds_it_local(
 
     assert remote.calls == 1
     assert [route for route, _, _ in setup.routes()] == [Route.REMOTE, Route.LOCAL]
+
+
+@pytest.mark.parametrize(
+    ("scopes", "remote_calls"),
+    [((Scope.CHAT,), 0), ((Scope.CHAT, Scope.SCREEN), 1)],
+    ids=["chat-only", "screen-granted"],
+)
+async def test_a_chat_that_saw_the_screen_is_held_after_the_image_is_gone(
+    setup: Setup, scopes: tuple[Scope, ...], remote_calls: int
+) -> None:
+    remote = Fake(SEEING_REMOTE)
+    latch = Confinement()
+    latch.see_screen()
+    held = CONFINEMENT.set(latch)
+    try:
+        await collect(
+            _router(setup, remote, Grants(*scopes)).stream(
+                ChatRequest((Message.user("and the balance?"),), use_remote=True)
+            )
+        )
+    finally:
+        CONFINEMENT.reset(held)
+
+    assert remote.calls == remote_calls
+
+
+async def test_a_recalled_screen_turn_holds_the_chat_even_with_the_private_yes(
+    setup: Setup,
+) -> None:
+    remote = Fake(SEEING_REMOTE)
+    router = _router(setup, remote, Grants(Scope.CHAT, Scope.PRIVATE))
+    latch = Confinement()
+    held = CONFINEMENT.set(latch)
+    try:
+        surfaced([SCREEN_TURN], 1, lambda: router.can_keep_private)
+        await collect(
+            router.stream(ChatRequest((Message.user("and then?"),), use_remote=True))
+        )
+    finally:
+        CONFINEMENT.reset(held)
+
+    assert (latch.confined, latch.saw_screen) == (True, True)
+    assert remote.calls == 0
+    assert setup.routes()[0][1] is RouteReason.NO_SCREEN_CONSENT
 
 
 def test_chat_consent_alone_is_what_remote_on_records() -> None:

@@ -212,12 +212,14 @@ async def test_memory_is_searched_with_confined_turns_left_out_when_asked(
             "local",
             "m",
             confined=confined,
+            screen=confined,
         )
         await store.add_turn(await store.begin_conversation("synthia", at), turn)
     asked: list[dict[str, object]] = [
         {"query": "kestrel"},
         {"query": "kestrel", "private": False},
         {"query": "kestrel", "since": "2026-11-03"},
+        {"query": "kestrel", "screen": False},
     ]
     with private_daemon(keyed(tmp_path), embedder=toy_embedder):
         searches = [
@@ -230,8 +232,8 @@ async def test_memory_is_searched_with_confined_turns_left_out_when_asked(
         for s in searches
     ]
     assert sorted(cast("list[str]", answers[0])) == ["on day 1", "on day 5"]
-    assert answers[1:] == [["on day 1"], ["on day 5"]]
-    assert [s["withheld"] for s in searches] == [0, 1, 0]
+    assert answers[1:] == [["on day 1"], ["on day 5"], ["on day 1"]]
+    assert [s["withheld"] for s in searches] == [0, 1, 0, 1]
 
 
 async def test_a_daemon_whose_memory_cannot_open_says_so(tmp_path: Path) -> None:

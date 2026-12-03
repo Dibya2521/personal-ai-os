@@ -61,12 +61,13 @@ Methods, client to daemon:
   knowledge refuses is error ``-32005`` with the reason.
 - ``memory_search`` {``query``: up to 2000 characters, empty for the newest,
   ``since``, ``until``: days ``YYYY-MM-DD`` on this machine's clock, ``limit``:
-  1 to 8, ``private``} returns ``turns`` best first, each with ``at`` (ISO
-  8601), ``conversation``, ``turn``, ``question``, ``answer``, ``tools`` (the
-  names run) and ``confined`` (it came from a chat that held private text),
-  and ``withheld``: with ``private`` false (default true) confined turns are
-  left out and counted there. A daemon whose memory could not be opened
-  answers error ``-32006``.
+  1 to 8, ``private``, ``screen``} returns ``turns`` best first, each with
+  ``at`` (ISO 8601), ``conversation``, ``turn``, ``question``, ``answer``,
+  ``tools`` (the names run) and ``confined`` (it came from a chat that held
+  private text or the screen), and ``withheld``: with ``private`` false
+  (default true) confined turns are left out and counted there, and with
+  ``screen`` false (default true) so are turns of chats that held the screen.
+  A daemon whose memory could not be opened answers error ``-32006``.
 - ``host_chat`` {``text``: 1 to 8000 characters, ``sources``, ``private``,
   ``memory``} answers another agent's message in a conversation of its own,
   closed once answered, and returns ``answer`` and the ``sources`` it cited.
@@ -261,6 +262,7 @@ class MemorySearchParams(_Params):
     until: Day | None = None
     limit: int = Field(default=MAX_FOUND, ge=1, le=MAX_FOUND)
     private: bool = True
+    screen: bool = True
 
 
 class HostChatParams(_Params):
@@ -615,7 +617,11 @@ class Served:
             asked.query, since=since, until=until, limit=asked.limit
         )
         turns = [recalled.turn for recalled in found]
-        shown = [t for t in turns if asked.private or not t.confined]
+        shown = [
+            t
+            for t in turns
+            if (asked.private or not t.confined) and (asked.screen or not t.screen)
+        ]
         return {
             "turns": [turn_of(turn) for turn in shown],
             "withheld": len(turns) - len(shown),
