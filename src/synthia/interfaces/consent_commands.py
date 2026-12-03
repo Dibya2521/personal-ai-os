@@ -108,11 +108,12 @@ def grant(
     providers: Mapping[str, Provider],
     *,
     private: bool = False,
+    screen: bool = False,
 ) -> str:
-    """Let chats go to ``provider``, with ``private`` text too; say what changed.
+    """Let chats go to ``provider``, with ``private`` text and ``screen`` images too.
 
-    A private grant grants the chat as well, since private text only ever
-    travels inside a chat.
+    Says what changed. A private or screen grant grants the chat as well, since
+    private text and screen images only ever travel inside a chat.
 
     Raises:
         ConsentError: If the consent file is damaged or cannot be written.
@@ -121,15 +122,17 @@ def grant(
     require_provider(provider, providers.keys())
     receiver = providers[provider]
     book.decide(receiver, Scope.CHAT, granted=True, by="cli")
-    if not private:
-        return (
-            f"granted: chats may go to {provider} at {receiver.url} once remote is on"
-            f"{NEXT_REQUEST}"
-        )
-    book.decide(receiver, Scope.PRIVATE, granted=True, by="cli")
+    extras: list[str] = []
+    if private:
+        book.decide(receiver, Scope.PRIVATE, granted=True, by="cli")
+        extras.append("private memory and file passages")
+    if screen:
+        book.decide(receiver, Scope.SCREEN, granted=True, by="cli")
+        extras.append("images of the screen")
+    with_extras = f", with {' and '.join(extras)}" if extras else ""
     return (
-        f"granted: chats may go to {provider} at {receiver.url} once remote is on, "
-        f"with private memory and file passages{NEXT_REQUEST}"
+        f"granted: chats may go to {provider} at {receiver.url} once remote is on"
+        f"{with_extras}{NEXT_REQUEST}"
     )
 
 
@@ -139,17 +142,20 @@ def revoke(
     providers: Mapping[str, Provider],
     *,
     private: bool = False,
+    screen: bool = False,
 ) -> str:
-    """Keep chats away from ``provider``, or only ``private`` text; say what changed.
+    """Keep chats away from ``provider``, or only ``private`` text or ``screen`` images.
 
-    Revoking the chat revokes private text too. Every address ``provider`` was
-    granted for is refused, including one no longer configured.
+    Says what changed. Revoking the chat revokes private text and screen images
+    too. Every address ``provider`` was granted for is refused, including one no
+    longer configured.
 
     Raises:
         ConsentError: If the consent file is damaged or cannot be written.
     """
-    # Private first: if the second write fails, no private grant outlives the chat's.
-    scopes = (Scope.PRIVATE,) if private else (Scope.PRIVATE, Scope.CHAT)
+    only = (Scope.PRIVATE,) * private + (Scope.SCREEN,) * screen
+    # The chat last: if a write fails, no private or screen grant outlives the chat's.
+    scopes = only or (Scope.PRIVATE, Scope.SCREEN, Scope.CHAT)
     current = providers.get(provider)
     refused = [
         consent
@@ -158,6 +164,14 @@ def revoke(
     ]
     if not refused:
         return f"nothing to revoke: {provider} was never decided"
-    if private:
-        return f"revoked: no private text goes to {provider}{NEXT_REQUEST}"
+    if only:
+        kept = " and ".join(
+            what
+            for what, chosen in (
+                ("private text", private),
+                ("image of the screen", screen),
+            )
+            if chosen
+        )
+        return f"revoked: no {kept} goes to {provider}{NEXT_REQUEST}"
     return f"revoked: nothing goes to {provider}{NEXT_REQUEST}"

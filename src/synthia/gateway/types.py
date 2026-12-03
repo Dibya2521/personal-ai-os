@@ -38,6 +38,9 @@ class TextPart:
 class ImagePart:
     """An image inside a message, carried as bytes.
 
+    ``screen`` marks a capture of the person's screen: a request carrying one
+    leaves the machine only with the provider's ``screen`` consent.
+
     Raises:
         ValueError: If the media type is not one vision models accept, or the
             image is empty.
@@ -45,6 +48,7 @@ class ImagePart:
 
     data: bytes = field(repr=False)
     media_type: str
+    screen: bool = False
 
     def __post_init__(self) -> None:
         if self.media_type not in IMAGE_MEDIA_TYPES:
@@ -222,6 +226,15 @@ class ChatRequest:
     def has_images(self) -> bool:
         """Return whether any message carries an image."""
         return any(isinstance(p, ImagePart) for m in self.messages for p in m.parts)
+
+    @property
+    def has_screen(self) -> bool:
+        """Return whether any message carries a capture of the person's screen."""
+        return any(
+            isinstance(p, ImagePart) and p.screen
+            for m in self.messages
+            for p in m.parts
+        )
 
 
 class FinishReason(StrEnum):

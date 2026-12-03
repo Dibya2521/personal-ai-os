@@ -82,6 +82,11 @@ NO_CONSENT = (
     "{provider} has no consent to receive this chat, so it stays on this machine "
     "(/remote on asks, or synthia consent grant {provider})"
 )
+NO_SCREEN_CONSENT = (
+    "this chat holds an image of the screen and {provider} has no consent to "
+    "receive one, so it stays on this machine "
+    "(synthia consent grant {provider} --screen)"
+)
 
 
 class Route(StrEnum):
@@ -97,6 +102,7 @@ class RouteReason(StrEnum):
     LOCAL_FIRST = "local first"
     CONFINED = "chat holds private text"
     NO_CONSENT = "remote provider has no consent"
+    NO_SCREEN_CONSENT = "remote provider has no consent for screen images"
     REMOTE_ASKED = "remote asked for"
     BACKGROUND = "background job"
     CAPABILITY = "remote cannot serve this request"
@@ -167,6 +173,19 @@ def guard_remote(
     """
     metered = MeteredModel(model, health.provider, health.ledger, health.limiter)
     return RetryingModel(CircuitBreakerModel(metered, health.breaker), policy)
+
+
+def _held_by_consent(
+    request: ChatRequest, remote: Remote
+) -> tuple[RouteReason, str] | None:
+    """Why the person's consent keeps ``request`` from ``remote``, or ``None``."""
+    provider = remote.receiver.name
+    if not remote.allows(Scope.CHAT):
+        return RouteReason.NO_CONSENT, NO_CONSENT.format(provider=provider)
+    if request.has_screen and not remote.allows(Scope.SCREEN):
+        why = NO_SCREEN_CONSENT.format(provider=provider)
+        return RouteReason.NO_SCREEN_CONSENT, why
+    return None
 
 
 def can_serve(info: ModelInfo, request: ChatRequest) -> bool:
@@ -320,9 +339,10 @@ class Router:
         if remote is None:
             message = f"no remote model is configured: {REMOTE_KEY_HINT} to ask one"
             raise RemoteUnavailableError(message)
-        if not remote.allows(Scope.CHAT):
-            why = NO_CONSENT.format(provider=remote.receiver.name)
-            return Route.LOCAL, RouteReason.NO_CONSENT, self._local_only(request, why)
+        held = _held_by_consent(request, remote)
+        if held is not None:
+            reason, why = held
+            return Route.LOCAL, reason, self._local_only(request, why)
         reason = await self._reason_for_local(request, remote, background=background)
         if reason is None:
             return Route.REMOTE, RouteReason.REMOTE_ASKED, remote.model

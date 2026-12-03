@@ -775,6 +775,13 @@ def consent_grant(
             "for a host, let them go to it.",
         ),
     ] = False,
+    screen: Annotated[
+        bool,
+        typer.Option(
+            "--screen",
+            help="Also let images of the screen go with the chat; providers only.",
+        ),
+    ] = False,
 ) -> None:
     """Let chats go to a provider once remote is on, or private text to a host.
 
@@ -783,12 +790,14 @@ def consent_grant(
     settings = _settings(stored_keys=False)
     book = ConsentBook(settings.home)
     chosen = _chosen(provider, host, private=private)
+    if screen and isinstance(chosen, Host):
+        _fail("--screen is for a provider; a host is decided only for private text")
     try:
         if isinstance(chosen, Host):
             said = consent_commands.grant_host(book, chosen)
         else:
             said = consent_commands.grant(
-                book, chosen, _receivers(settings), private=private
+                book, chosen, _receivers(settings), private=private, screen=screen
             )
     except ConfigError as error:
         _error_line(error)
@@ -812,6 +821,12 @@ def consent_revoke(
             "--private", help="Keep only private passages away; chats still go."
         ),
     ] = False,
+    screen: Annotated[
+        bool,
+        typer.Option(
+            "--screen", help="Keep only images of the screen away; chats still go."
+        ),
+    ] = False,
 ) -> None:
     """Keep every chat away from a provider, or private text from a host.
 
@@ -820,6 +835,8 @@ def consent_revoke(
     """
     settings = _settings(stored_keys=False)
     chosen = _chosen(provider, host, private=True)
+    if screen and isinstance(chosen, Host):
+        _fail("--screen is for a provider; a host is decided only for private text")
     book = ConsentBook(settings.home)
     try:
         receivers = _receivers(settings)
@@ -831,7 +848,9 @@ def consent_revoke(
         said = (
             consent_commands.revoke_host(book, chosen)
             if isinstance(chosen, Host)
-            else consent_commands.revoke(book, chosen, receivers, private=private)
+            else consent_commands.revoke(
+                book, chosen, receivers, private=private, screen=screen
+            )
         )
     except ConfigError as error:
         _error_line(error)

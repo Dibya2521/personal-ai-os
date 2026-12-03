@@ -15,6 +15,7 @@ GONE = Provider(name="gone", url="https://gone.example/v1")
 CODEX = Host(name="codex")
 LISTED = f"openrouter ({OPENROUTER.url}) chat"
 LISTED_PRIVATE = f"openrouter ({OPENROUTER.url}) private"
+LISTED_SCREEN = f"openrouter ({OPENROUTER.url}) screen"
 ANTHROPIC_LISTED = "anthropic (https://api.anthropic.com)"
 UNDECIDED = "not decided, stays on this machine"
 
@@ -43,8 +44,10 @@ def test_list_says_nothing_is_decided_at_first(home: Path) -> None:
     assert result.output == (
         f"{LISTED}: {UNDECIDED}\n"
         f"{LISTED_PRIVATE}: {UNDECIDED}\n"
+        f"{LISTED_SCREEN}: {UNDECIDED}\n"
         f"{ANTHROPIC_LISTED} chat: {UNDECIDED}\n"
         f"{ANTHROPIC_LISTED} private: {UNDECIDED}\n"
+        f"{ANTHROPIC_LISTED} screen: {UNDECIDED}\n"
     )
     assert not (home / CONSENT_FILE).exists()
 
@@ -72,6 +75,8 @@ def test_a_private_grant_lets_the_chat_and_private_text_go(home: Path) -> None:
         "granted",
         "not",
         "not",
+        "not",
+        "not",
     ]
 
 
@@ -86,6 +91,29 @@ def test_revoking_private_keeps_the_chat_and_revoking_the_chat_takes_both(
 
     assert "revoked: no private text goes to openrouter" in private.output
     assert after_private == (True, False)
+    assert allowed(home) == (False, False)
+
+
+def test_a_screen_grant_lets_the_chat_go_and_a_screen_revoke_keeps_it(
+    home: Path,
+) -> None:
+    granted = runner.invoke(app, ["consent", "grant", "openrouter", "--screen"])
+    after_grant = ConsentBook(home).allows(OPENROUTER, Scope.SCREEN)
+    revoked = runner.invoke(app, ["consent", "revoke", "openrouter", "--screen"])
+
+    assert (granted.exit_code, revoked.exit_code) == (0, 0), granted.output
+    assert "with images of the screen" in granted.output
+    assert after_grant
+    assert allowed(home) == (True, False)
+    assert "revoked: no image of the screen goes to openrouter" in revoked.output
+    assert ConsentBook(home).decision(OPENROUTER, Scope.SCREEN) is False
+
+
+def test_revoking_the_chat_takes_the_screen_too(home: Path) -> None:
+    runner.invoke(app, ["consent", "grant", "openrouter", "--private", "--screen"])
+    runner.invoke(app, ["consent", "revoke", "openrouter"])
+
+    assert not ConsentBook(home).allows(OPENROUTER, Scope.SCREEN)
     assert allowed(home) == (False, False)
 
 
@@ -220,6 +248,8 @@ def test_a_host_is_granted_private_text_listed_and_revoked(home: Path) -> None:
         ["grant"],
         ["revoke"],
         ["grant", "--host", "Bad Name", "--private"],
+        ["grant", "--host", "codex", "--private", "--screen"],
+        ["revoke", "--host", "codex", "--screen"],
     ],
 )
 def test_a_host_grant_needs_private_and_exactly_one_receiver(

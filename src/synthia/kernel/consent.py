@@ -2,7 +2,8 @@
 
 Each decision is a :class:`Consent`: a receiver (a remote provider, or another
 agent that runs SYNTHIA as its MCP server), a scope
-(the conversation's text, or private memory and knowledge passages), yes or
+(the conversation's text, private memory and knowledge passages, or images of
+the person's screen), yes or
 no, when, and whether it was answered in a chat or with ``synthia consent``.
 They are kept in ``SYNTHIA_HOME/consent.json``, the newest decision for a
 receiver and scope replacing the one before. No decision means no: the request
@@ -58,6 +59,7 @@ class Scope(StrEnum):
 
     CHAT = "chat"
     PRIVATE = "private"
+    SCREEN = "screen"
 
 
 class ConsentError(ConfigError):

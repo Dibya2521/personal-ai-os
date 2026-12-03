@@ -14,13 +14,14 @@ in a chat (`chat`) or with `synthia consent` (`cli`).
 
 | Receiver | Who it is | Scopes |
 | --- | --- | --- |
-| a provider | a remote model provider, by its name and its `base_url` together | `chat`, `private` |
+| a provider | a remote model provider, by its name and its `base_url` together | `chat`, `private`, `screen` |
 | a host | another agent that runs SYNTHIA as its MCP server, by the name it was installed under | `private` |
 
 | Scope | What it lets go |
 | --- | --- |
 | `chat` | the chat's requests to the provider: everything a request holds, listed under [What leaves the machine](#what-leaves-the-machine) |
 | `private` | private text as well: passages from folders added with `synthia knowledge add <folder> --private`, and turns remembered from chats that read private text |
+| `screen` | images of the screen as well, marked as such where SYNTHIA captured them; an image the person attached themself needs only `chat` |
 
 No decision means no. A provider's yes is for its name and its address
 together, so editing `base_url` in `providers.toml` asks again instead of
@@ -56,7 +57,10 @@ instead, before any rule about the remote's health, budget or rate, and the
 chat notes once
 `this turn stayed on this machine: the remote provider has no consent;
 /remote on asks again`. With no local model to take it, the request fails with
-that reason. It is never sent out.
+that reason. It is never sent out. A request that holds an image of the
+screen, anywhere in its history, needs the `screen` yes too, and without it
+goes local the same way; with no local model it fails and names
+`synthia consent grant <provider> --screen`.
 
 ## Deciding from the terminal
 
@@ -67,8 +71,14 @@ granted: chats may go to openai at https://api.openai.com/v1 once remote is on; 
 $ synthia consent grant openai --private
 granted: chats may go to openai at https://api.openai.com/v1 once remote is on, with private memory and file passages; a running chat follows it from its next request
 
+$ synthia consent grant openai --screen
+granted: chats may go to openai at https://api.openai.com/v1 once remote is on, with images of the screen; a running chat follows it from its next request
+
 $ synthia consent revoke openai --private
 revoked: no private text goes to openai; a running chat follows it from its next request
+
+$ synthia consent revoke openai --screen
+revoked: no image of the screen goes to openai; a running chat follows it from its next request
 
 $ synthia consent revoke openai
 revoked: nothing goes to openai; a running chat follows it from its next request
@@ -77,18 +87,20 @@ revoked: nothing goes to openai; a running chat follows it from its next request
 - `grant <provider>` lets chats go to the provider at its current address once
   remote is on. It refuses a name `synthia providers` does not list.
 - `grant <provider> --private` grants the chat as well, since private text
-  only ever travels inside a chat.
-- `revoke <provider>` refuses the chat and private text, and does so for
+  only ever travels inside a chat. `--screen` does the same for images of the
+  screen, and the two may be given together.
+- `revoke <provider>` refuses the chat, private text and screen images, and
+  does so for
   every address the name was ever granted for, so a grant left behind by an
   older `base_url` is refused too. It works even when `providers.toml` is
   broken.
-- `revoke <provider> --private` refuses only the private text. Chats still
-  go.
+- `revoke <provider> --private` refuses only the private text, and
+  `--screen` only the screen images. Chats still go.
 - `grant --host <name> --private` lets private passages and turns go to that
   host, within what `mcp_hosts.toml` shares with it
   ([the MCP server](mcp-server.md#what-a-host-may-see)). A host is decided only
-  for private text, so `--private` is required; without it the command exits
-  with 2 and says so.
+  for private text, so `--private` is required and `--screen` is refused;
+  otherwise the command exits with 2 and says so.
 - `revoke --host <name>` keeps private text from the host from its next call.
 
 Naming both a provider and `--host` is refused. Each command exits with 2 when
@@ -103,12 +115,16 @@ table that lists the collection `notes`:
 $ synthia consent list
 openrouter (https://openrouter.ai/api/v1) chat: not decided, stays on this machine
 openrouter (https://openrouter.ai/api/v1) private: not decided, stays on this machine
+openrouter (https://openrouter.ai/api/v1) screen: not decided, stays on this machine
 anthropic (https://api.anthropic.com) chat: not decided, stays on this machine
 anthropic (https://api.anthropic.com) private: not decided, stays on this machine
+anthropic (https://api.anthropic.com) screen: not decided, stays on this machine
 openai (https://api.openai.com/v1) chat: granted 2026-11-26 17:43 (cli)
 openai (https://api.openai.com/v1) private: refused 2026-11-26 17:35 (cli)
+openai (https://api.openai.com/v1) screen: not decided, stays on this machine
 my-local (http://127.0.0.1:8080/v1) chat: not decided, stays on this machine
 my-local (http://127.0.0.1:8080/v1) private: not decided, stays on this machine
+my-local (http://127.0.0.1:8080/v1) screen: not decided, stays on this machine
 host claude-code sees: collections notes; memory no
 host claude-code private: refused 2026-11-26 17:37 (cli)
 ```

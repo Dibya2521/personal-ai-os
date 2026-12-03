@@ -14,9 +14,9 @@ def consented(scope: Scope) -> bool:
     return scope is Scope.CHAT
 
 
-def consented_private(_scope: Scope) -> bool:
-    """Consent to every scope, as synthia consent grant --private records."""
-    return True
+def consented_private(scope: Scope) -> bool:
+    """Consent to chats and private text, as consent grant --private records."""
+    return scope is not Scope.SCREEN
 
 
 def refused(_scope: Scope) -> bool:
