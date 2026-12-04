@@ -489,6 +489,7 @@ def report_from(result: object) -> TurnReport:
         sources=tuple(map(str, cast("list[object]", fields.get("sources", [])))),
         no_consent=fields.get("no_consent") is True,
         held_private=fields.get("held_private") is True,
+        no_screen_consent=fields.get("no_screen_consent") is True,
     )
 
 
@@ -571,10 +572,13 @@ class RemoteConversation:
         text: str,
         *,
         images: tuple[Path, ...] = (),
+        screen: bool = False,
         plan: bool = False,
         deep: bool = False,
     ) -> AsyncGenerator[TurnItem]:
         """Yield the turn as the daemon streams it, then its report.
+
+        With ``screen`` the images are of the person's screen.
 
         Raises:
             ImageError: If the daemon could not send an image.
@@ -587,6 +591,7 @@ class RemoteConversation:
             "plan": plan,
             "deep": deep,
             "images": [str(p.absolute()) for p in images],
+            "screen": screen,
         }
         request = asyncio.ensure_future(self.peer.request("turn", params))
         request.add_done_callback(lambda _: items.put_nowait(_DONE))

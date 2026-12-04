@@ -34,7 +34,7 @@ from synthia.agent.loop import (
 from synthia.agent.plan import PlanAnswerBegun, Planned, Planner, PlanStepBegun
 from synthia.agent.policy import Policy, nobody_approves
 from synthia.agent.quoting import flags, quote
-from synthia.agent.tools import Toolbox, ToolError
+from synthia.agent.tools import GatedToolbox, Toolbox, ToolError
 from synthia.agent.trace import utc_now
 from synthia.gateway.confinement import CONFINEMENT, Confinement
 from synthia.gateway.errors import GatewayError, IncompleteResponseError
@@ -47,6 +47,7 @@ from synthia.gateway.types import (
     Message,
     Reasoning,
     ToolCall,
+    ToolSpec,
 )
 from synthia.kernel.files import on_network_drive
 from synthia.knowledge.tool import CITED, DEEP, SEARCH_KNOWLEDGE
@@ -170,7 +171,9 @@ class TurnReport:
     the citations of the person's files the turn's searches showed, in the
     order first shown, each once. ``no_consent`` says the turn stayed on
     this machine because the remote provider has no consent, and
-    ``held_private`` because it holds private text no provider may receive.
+    ``held_private`` because it holds private text no provider may receive,
+    and ``no_screen_consent`` because it holds the screen and the provider
+    has no consent to receive it.
     """
 
     route: str
@@ -183,6 +186,7 @@ class TurnReport:
     sources: tuple[str, ...] = ()
     no_consent: bool = False
     held_private: bool = False
+    no_screen_consent: bool = False
 
 
 @dataclass(slots=True)
@@ -377,7 +381,9 @@ class ChatSession:
         edges = [*bounds, len(self.history)]
         turns = [self.history[a:b] for a, b in pairwise(edges)]
         fixed = (self._system(), Message.user(text, *images))
-        leaving = self.window.overflow(fixed, turns, tools_chars(self.tools.specs()))
+        leaving = self.window.overflow(
+            fixed, turns, tools_chars(self._offered().specs())
+        )
         if leaving:
             cut = edges[leaving]
             self._leaving.extend(self.history[:cut])
@@ -399,7 +405,8 @@ class ChatSession:
         """Yield the answer as it streams and each tool call as it ends, then a report.
 
         The turn runs as an agent over :attr:`tools`; with none, it is one
-        request, as it always was. With ``plan`` it runs as a plan of steps,
+        request, as it always was. A chat that saw the screen runs with none
+        until it is reset. With ``plan`` it runs as a plan of steps,
         and the plan, each step's start and the answer's start are yielded too.
         With ``deep`` it first runs ``search_knowledge`` deep for ``text``,
         through the tool's own code, and puts the call and its result in the
@@ -446,7 +453,7 @@ class ChatSession:
         CITED.set(taken.cited)
         asked = await self._prepared(text)
         self.make_room(asked, *images)
-        request = self.request(asked, *images)
+        request, first_tools = self.request(asked, *images), self._offered().specs()
         started = self._clock()
         asked_at = utc_now()
         before = len(self.history)
@@ -471,7 +478,7 @@ class ChatSession:
         # The first model step of a deep turn also read the search's result,
         # which ``request`` does not hold.
         if not plan and searching is None:
-            self._learn(request, taken.answers)
+            self._learn(request, first_tools, taken.answers)
         self._summarize_leaving()
         await self._remember(
             Turn(
@@ -502,11 +509,16 @@ class ChatSession:
         if self.memory is not None:
             await self.memory.remember(turn)
 
-    def _learn(self, request: ChatRequest, answers: list[ChatResponse]) -> None:
+    def _learn(
+        self,
+        request: ChatRequest,
+        tools: tuple[ToolSpec, ...],
+        answers: list[ChatResponse],
+    ) -> None:
         usage = answers[0].usage if answers else None
         if usage is not None:
             chars = sum(message_chars(m) for m in request.messages)
-            chars += tools_chars(self.tools.specs())
+            chars += tools_chars(tools)
             self.window.learn(chars, usage.prompt_tokens)
 
     def _summarize_leaving(self) -> None:
@@ -533,6 +545,11 @@ class ChatSession:
         except GatewayError:
             logger.warning("the turns that left the window were not summarised")
 
+    def _offered(self) -> Toolbox:
+        # Text on the screen is nobody's instruction, so it may not choose
+        # tools, not even ones that run without a yes.
+        return GatedToolbox(self.tools, closed=lambda: self.confinement.saw_screen)
+
     def _deep_search(self) -> Tool:
         tool = self.tools.get(SEARCH_KNOWLEDGE)
         if tool is None:
@@ -549,7 +566,7 @@ class ChatSession:
     ) -> AsyncGenerator[PlanEvent]:
         agent = Agent(
             self._model,
-            self.tools,
+            self._offered(),
             self._limits,
             policy=self.policy,
             approver=self._approver,
@@ -639,4 +656,6 @@ class ChatSession:
             sources=tuple(dict.fromkeys(taken.cited)),
             no_consent=route is not None and route.reason is RouteReason.NO_CONSENT,
             held_private=route is not None and route.reason is RouteReason.CONFINED,
+            no_screen_consent=route is not None
+            and route.reason is RouteReason.NO_SCREEN_CONSENT,
         )

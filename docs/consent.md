@@ -62,11 +62,15 @@ screen needs the `screen` yes too, for that turn and every later one until
 `/reset`, since an answer about the screen stays in the history after the
 image is trimmed away. Without it each request goes local the same way;
 with no local model it fails and names
-`synthia consent grant <provider> --screen`. The turns of such a chat are
-remembered as a private chat's are, and marked as the screen's: no fact is
-learned from them, a later chat that recalls or resumes one is held by both
-rules, the `private` yes and the `screen` yes
-([Private text in a chat](#private-text-in-a-chat)), and another agent
+`synthia consent grant <provider> --screen`. `synthia look` is what sends
+such an image, and says when the screen stayed on this machine. Such a chat
+is also offered no tools until `/reset`, not even ones that run without a
+yes, since text on the screen is nobody's instruction; a screen chat that
+`search_memory` recalls partway through a turn takes them away from the
+next step. The turns of such a chat are remembered as a private chat's are,
+and marked as the screen's: no fact is learned from them, a later chat that
+recalls or resumes one is held by both rules, the `private` yes and the
+`screen` yes ([Private text in a chat](#private-text-in-a-chat)), and another agent
 never sees one, since a host is never granted the screen.
 
 ## Deciding from the terminal

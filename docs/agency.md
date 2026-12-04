@@ -133,7 +133,8 @@ at most make the model ask.
 | `<server>__<tool>` | outside, change unless `mcp.toml` says otherwise | every call | 60 s per call; result 20,000 characters |
 
 `/tools` in the chat lists the tools offered, where each works, what it may
-change and whether it asks.
+change and whether it asks. A chat that saw the screen is offered none until
+`/reset` ([Consent](consent.md)), and `/tools` says so.
 
 **Files.** `SYNTHIA_FILE_ROOTS` is a list of folders in the PATH format of the
 system (`;` on Windows, `:` elsewhere), empty by default, so no file can be

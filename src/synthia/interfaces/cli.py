@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from rich.table import Table
 from synthia import __version__
 from synthia.agent.trace import TRACES, read_trace, sessions
 from synthia.gateway.assemble import NO_MODEL
+from synthia.gateway.errors import GatewayError
 from synthia.gateway.providers import (
     OPENROUTER_FREE,
     load_providers,
@@ -34,7 +36,12 @@ from synthia.interfaces import (
     model_commands,
 )
 from synthia.interfaces import doctor as doctor_checks
-from synthia.interfaces.chat import run_chat, visible, visible_lines
+from synthia.interfaces.chat import (
+    run_chat,
+    terminal_consent,
+    visible,
+    visible_lines,
+)
 from synthia.interfaces.daemon_client import (
     DaemonError,
     ask_daemon,
@@ -47,6 +54,12 @@ from synthia.interfaces.daemon_client import (
     source_from,
     sources_from,
     stop_running,
+)
+from synthia.interfaces.look import (
+    DEFAULT_QUESTION,
+    held_line,
+    look_through_daemon,
+    screen_png,
 )
 from synthia.interfaces.mcp_hosts import HOSTS_FILE, load_hosts
 from synthia.interfaces.mcp_server import serve_host
@@ -72,7 +85,9 @@ from synthia.models.service import SERVER_LOG, LocalService, LocalSetup, find_lo
 from synthia.persona.model import PersonaError
 from synthia.server.api import MAX_SEARCH_LIMIT
 from synthia.server.daemon import run_daemon
+from synthia.server.session import ImageError
 from synthia.server.upkeep import INDEX_IDLE_S
+from synthia.vision.screen import ScreenUnavailableError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -81,6 +96,8 @@ if TYPE_CHECKING:
     from synthia.kernel.jsonrpc import Params
     from synthia.knowledge.index import IndexReport
     from synthia.models.catalogue import Item, Model
+    from synthia.server.conversation import Reply
+    from synthia.server.session import TurnReport
 
 app = typer.Typer(
     name="synthia",
@@ -241,6 +258,83 @@ def chat(
     except (ConfigError, PersonaError, DaemonError) as error:
         _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
+
+
+@app.command()
+def look(
+    question: Annotated[
+        str, typer.Argument(help="What to ask about the screen.")
+    ] = DEFAULT_QUESTION,
+    *,
+    remote: Annotated[
+        bool | None,
+        typer.Option(
+            help="Let the screen go to the remote model, which also needs "
+            "synthia consent grant <provider> --screen, or keep it local. "
+            "Default: SYNTHIA_BRAIN."
+        ),
+    ] = None,
+) -> None:
+    """Show the model the screen once and ask about it, through the daemon.
+
+    Every monitor is captured and asked about once, with no tools; neither
+    the image nor the turn is kept. The screen stays on this machine unless
+    remote is on and the provider has consent for images of the screen.
+    """
+    if not question.strip():
+        _fail("the question is empty: ask something, or leave it out")
+    settings = _settings()
+    use_remote = settings.brain is Brain.REMOTE if remote is None else remote
+    try:
+        if remote is None and use_remote and _refused(settings):
+            typer.echo(_brain_refused(settings.remote))
+            use_remote = False
+        _require_a_model(settings)
+        report = _ask_about(settings, question, use_remote=use_remote)
+    except (ConfigError, DaemonError, ImageError) as error:
+        _error_line(error)
+        raise typer.Exit(doctor_checks.Status.FAIL) from None
+    except GatewayError as error:
+        _error_line(f"no answer: {error}")
+        raise typer.Exit(doctor_checks.Status.FAIL) from None
+    typer.echo()
+    if report is None:
+        _fail("the answer was cut off before its end")
+    if (held := held_line(report, settings.remote)) is not None:
+        typer.echo(held)
+
+
+def _ask_about(
+    settings: Settings, question: str, *, use_remote: bool
+) -> TurnReport | None:
+    try:
+        image = screen_png()
+    except ScreenUnavailableError as error:
+        _fail(f"the screen cannot be read: {error}")
+    with (
+        tempfile.TemporaryDirectory(prefix="synthia-look-") as folder,
+        logging_to(settings, settings.home / CHAT_LOG),
+    ):
+        path = Path(folder) / "screen.png"
+        path.write_bytes(image)
+        return asyncio.run(
+            look_through_daemon(
+                settings.home,
+                question,
+                path,
+                use_remote=use_remote,
+                consent=terminal_consent(input),
+                write=lambda text: typer.echo(visible_lines(text), nl=False),
+                told=_told,
+            )
+        )
+
+
+def _told(reply: Reply) -> None:
+    for line in reply.notes:
+        typer.echo(visible(line))
+    for line in reply.errors:
+        _error_line(line)
 
 
 @app.command()

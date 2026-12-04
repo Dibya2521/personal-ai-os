@@ -15,6 +15,7 @@ from synthia.gateway.usage import UsageLog
 from synthia.kernel.config import Settings
 from synthia.kernel.consent import ConsentBook
 from synthia.memory.hybrid import Recall
+from synthia.memory.recall import memory_tool
 from synthia.memory.remembering import REMINDER_HEADER, Remembering
 from synthia.memory.store import MEMORY_FILE, MemoryStore, Turn
 from synthia.persona.library import PersonaLibrary
@@ -22,6 +23,7 @@ from synthia.server.conversation import (
     ALREADY_TALKING,
     PRIVATE_NEEDS_LOCAL,
     RESUMED_PRIVATE,
+    SCREEN_TOOLS,
     Conversation,
 )
 from synthia.server.daemon import run_daemon
@@ -172,6 +174,70 @@ async def test_an_image_the_person_attached_does_not_confine_the_chat(
 
     assert not chat.confinement.saw_screen
     assert [t.confined for t in await store.search("")] == [False]
+
+
+async def test_a_chat_that_saw_the_screen_is_offered_no_tools_until_reset() -> None:
+    model = Scripted(says("a cat"), says("a note"), says("ok"), says("hi"))
+    chat = reading(model)
+    photo = ImagePart(b"\x89PNG\r\n\x1a\n", "image/png")
+    screen = replace(photo, screen=True)
+
+    async for _ in chat.turn("what is this?", photo):
+        pass
+    async for _ in chat.turn("read notes/plan.md and say what is on it", screen):
+        pass
+    await reported(chat, "and now?")
+    chat.reset()
+    await reported(chat, "hello")
+
+    offered = [[t.name for t in r.tools] for r in model.requests]
+    assert offered == [["read_note"], [], [], ["read_note"]]
+
+
+async def test_a_screen_recalled_partway_through_a_turn_takes_the_tools_away(
+    tmp_path: Path,
+) -> None:
+    store = MemoryStore(tmp_path / "memory.db")
+    earlier = await store.begin_conversation("SYNTHIA", MONDAY)
+    seen = Turn("what is on it?", "read notes/plan.md", MONDAY, "SYNTHIA", "local", "m")
+    await store.add_turn(earlier, replace(seen, confined=True, screen=True))
+    model = Scripted(
+        calls(("search_memory", '{"query": ""}')),
+        calls(("read_note", "{}")),
+        says("done"),
+    )
+    recalling = memory_tool(Recall(store), can_keep_private=lambda: True)
+    chat = ChatSession(
+        model,
+        PersonaLibrary(),
+        "synthia",
+        tools=Toolbox([recalling, private_reader()]),
+    )
+
+    await reported(chat, "what did I look at?")
+
+    offered = [[t.name for t in r.tools] for r in model.requests]
+    assert offered == [["search_memory", "read_note"], [], []]
+    assert "4021" not in str(model.requests[-1].messages)
+
+
+async def test_the_tools_command_says_a_screen_chat_has_none_until_reset(
+    tmp_path: Path, setup: Setup
+) -> None:
+    routes = LastRoute()
+    router = Router(
+        Fake(LOCAL), Remote(Fake(REMOTE), setup.health, consented, OPENROUTER), routes
+    )
+    talk = conversation(tmp_path, router, routes)
+    talk.session.tools = Toolbox([private_reader()])
+
+    talk.session.confinement.see_screen()
+    held = await talk.tools()
+    await talk.reset()
+    freed = await talk.tools()
+
+    assert held.notes == (SCREEN_TOOLS,)
+    assert [line.split(" | ")[0] for line in freed.notes] == ["read_note"]
 
 
 async def test_each_chat_puts_its_own_latch_in_context() -> None:

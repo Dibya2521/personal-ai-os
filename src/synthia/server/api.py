@@ -10,7 +10,8 @@ Methods, client to daemon:
 - ``hello`` {} returns the daemon's ``version``, the conversation's ``persona``
   how many ``sessions`` the daemon holds, and the ``warnings`` it had at start
   (an MCP server that did not start, a broken ``mcp.toml``).
-- ``turn`` {``text``, ``plan``, ``deep``, ``images``: absolute paths} returns the turn's
+- ``turn`` {``text``, ``plan``, ``deep``, ``images``: absolute paths, ``screen``:
+  the images are of the person's screen, default false} returns the turn's
   report, after notifications ``chunk``, ``tool`` and ``plan``; its
   ``confined`` says the conversation holds private text, so it stays on this
   machine until ``reset``. With ``deep`` the person's files are first
@@ -159,12 +160,16 @@ class _Params(BaseModel):
 
 
 class TurnParams(_Params):
-    """A turn: what was said, whether to plan it or search deep first, and images."""
+    """A turn: what was said, whether to plan it or search deep first, and images.
+
+    ``screen`` says the images are of the person's screen.
+    """
 
     text: str = Field(min_length=1)
     plan: bool = False
     deep: bool = False
     images: tuple[AbsolutePath, ...] = ()
+    screen: bool = False
 
 
 class ThinkParams(_Params):
@@ -673,7 +678,11 @@ class Served:
         # This handler runs in its own task, so the setting is this turn's alone.
         CURRENT_ROUTES.set(self.conversation.session.routes)
         turn = self.conversation.turn(
-            asked.text, images=asked.images, plan=asked.plan, deep=asked.deep
+            asked.text,
+            images=asked.images,
+            screen=asked.screen,
+            plan=asked.plan,
+            deep=asked.deep,
         )
         report: TurnReport | None = None
         try:

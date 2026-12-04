@@ -213,6 +213,41 @@ class Toolbox:
         return len(self._tools)
 
 
+class GatedToolbox(Toolbox):
+    """The tools of ``tools``, offered and run only while ``closed`` says no.
+
+    The gate is asked at every step and every call, so a gate that closes
+    partway through a turn holds from the next step.
+    """
+
+    def __init__(self, tools: Toolbox, *, closed: Callable[[], bool]) -> None:
+        super().__init__()
+        self._inner = tools
+        self._closed = closed
+
+    def add(self, tool: Tool) -> None:
+        """Add ``tool`` to the gated toolbox, as :meth:`Toolbox.add` does.
+
+        Raises:
+            ValueError: From :meth:`Toolbox.add`.
+        """
+        self._inner.add(tool)
+
+    def get(self, name: str) -> Tool | None:
+        """Return the tool called ``name``, or ``None`` while the gate is closed."""
+        return None if self._closed() else self._inner.get(name)
+
+    def specs(self) -> tuple[ToolSpec, ...]:
+        """Return every tool's spec, or none while the gate is closed."""
+        return () if self._closed() else self._inner.specs()
+
+    def __iter__(self) -> Iterator[Tool]:
+        return iter(()) if self._closed() else iter(self._inner)
+
+    def __len__(self) -> int:
+        return 0 if self._closed() else len(self._inner)
+
+
 def _fields(name: str, signature: inspect.Signature) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for parameter in signature.parameters.values():

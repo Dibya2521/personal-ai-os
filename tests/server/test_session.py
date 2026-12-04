@@ -269,6 +269,22 @@ async def test_the_report_names_the_route_the_router_announced(
     assert (report.route, report.model) == (Route.LOCAL, "vendor/echo")
 
 
+@pytest.mark.parametrize(
+    "reason", [RouteReason.NO_SCREEN_CONSENT, RouteReason.NO_CONSENT]
+)
+async def test_the_report_says_which_consent_held_the_turn(
+    library: PersonaLibrary, reason: RouteReason
+) -> None:
+    routes = LastRoute()
+    chat = ChatSession(Echo(), library, "synthia", routes, clock=Ticks())
+    await routes(RouteDecided(route=Route.LOCAL, reason=reason, model="qwen"))
+
+    _, (report,) = await run(chat, "hello")
+
+    assert report.no_screen_consent is (reason is RouteReason.NO_SCREEN_CONSENT)
+    assert report.no_consent is (reason is RouteReason.NO_CONSENT)
+
+
 async def test_each_turn_asks_for_the_sessions_level_and_reports_the_one_sent(
     library: PersonaLibrary,
 ) -> None:

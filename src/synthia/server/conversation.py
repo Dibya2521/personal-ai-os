@@ -12,7 +12,7 @@ import asyncio
 import logging
 import sqlite3
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, Protocol
 
 from synthia.agent.policy import Decision
@@ -38,6 +38,7 @@ RULE_SHOWN: Final = {
 }
 NO_REMOTE: Final = f"no remote model is configured: {REMOTE_KEY_HINT}"
 NO_MEMORY: Final = "nothing is remembered in this conversation"
+SCREEN_TOOLS: Final = "no tools: this chat saw the screen; /reset gives them back"
 ALREADY_TALKING: Final = (
     "this conversation has turns already; resume from a new chat: synthia chat --resume"
 )
@@ -89,12 +90,14 @@ class Talk(Protocol):
         text: str,
         *,
         images: tuple[Path, ...] = (),
+        screen: bool = False,
         plan: bool = False,
         deep: bool = False,
     ) -> AsyncGenerator[TurnItem]:
         """Yield the answer as it streams, tool calls, plan marks, then the report.
 
-        With ``deep`` the person's files are first searched deep for ``text``.
+        With ``deep`` the person's files are first searched deep for ``text``;
+        with ``screen`` the images are of the person's screen.
 
         Raises:
             ImageError: If an image cannot be sent, when the call is made or
@@ -197,17 +200,24 @@ class Conversation:
         text: str,
         *,
         images: tuple[Path, ...] = (),
+        screen: bool = False,
         plan: bool = False,
         deep: bool = False,
     ) -> AsyncGenerator[TurnItem]:
         """Yield the answer as it streams, tool calls, plan marks, then the report.
+
+        With ``screen`` the images are of the person's screen, so they leave
+        the machine only with the provider's ``screen`` consent.
 
         Raises:
             ImageError: When the turn starts, if an image is missing, of the
                 wrong kind or too large.
         """
         # Up to 20 MB read, maybe from a drive mapped to a share: off the loop.
-        loaded = [await asyncio.to_thread(load_image, path) for path in images]
+        loaded = [
+            replace(await asyncio.to_thread(load_image, path), screen=screen)
+            for path in images
+        ]
         async with aclosing(
             self.session.turn(text, *loaded, plan=plan, deep=deep)
         ) as steps:
@@ -325,6 +335,8 @@ class Conversation:
 
     async def tools(self) -> Reply:
         """List the tools, where each works, what it may change and whether it asks."""
+        if self.session.confinement.saw_screen:
+            return note(SCREEN_TOOLS)
         tools = list(self.session.tools)
         if not tools:
             return note("no tools")
