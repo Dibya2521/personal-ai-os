@@ -6,7 +6,12 @@ import pytest
 from synthia.gateway.assemble import Gateway
 from synthia.gateway.router import Remote, Router
 from synthia.gateway.usage import UsageLog
-from synthia.interfaces.chat import NO_CONSENT_LOCAL, STAYS_LOCAL, ChatApp
+from synthia.interfaces.chat import (
+    NO_CONSENT_LOCAL,
+    SCREEN_STAYS_LOCAL,
+    STAYS_LOCAL,
+    ChatApp,
+)
 from synthia.interfaces.commands import parse
 from synthia.kernel.consent import CONSENT_FILE, ConsentBook, Provider, Scope
 from synthia.persona.library import PersonaLibrary
@@ -159,6 +164,44 @@ async def test_a_revoke_mid_chat_keeps_the_next_turn_local_and_says_so_once(
     assert f"remote | {REMOTE.id}" in text
     assert f"local | {LOCAL.id}" in text
     assert text.count(NO_CONSENT_LOCAL) == 1
+
+
+async def test_remote_on_lets_a_later_revoke_be_said_again(
+    tmp_path: Path, setup: Setup
+) -> None:
+    chat = talk(tmp_path, setup, Asker(answer=True))
+    screen, out = console()
+    app = ChatApp(chat, screen)
+    await app.handle(parse("/remote on"))
+
+    for _ in range(2):
+        ConsentBook(tmp_path).decide(OPENROUTER, Scope.CHAT, granted=False, by="cli")
+        await app.handle(parse("hi"))
+        await app.handle(parse("/remote on"))
+
+    assert out.getvalue().count(NO_CONSENT_LOCAL) == 2
+
+
+async def test_a_chat_held_by_the_screen_says_so_once_until_reset(
+    tmp_path: Path, setup: Setup
+) -> None:
+    ConsentBook(tmp_path).decide(OPENROUTER, Scope.CHAT, granted=True, by="cli")
+    chat = talk(tmp_path, setup, Asker(answer=False))
+    screen, out = console()
+    app = ChatApp(chat, screen)
+    await chat.remote(on=True)
+
+    chat.session.confinement.see_screen()
+    await app.handle(parse("what was on it?"))
+    await app.handle(parse("and then?"))
+    await app.handle(parse("/reset"))
+    chat.session.confinement.see_screen()
+    await app.handle(parse("and now?"))
+
+    text = out.getvalue()
+    assert f"remote | {REMOTE.id}" not in text
+    assert text.count(SCREEN_STAYS_LOCAL) == 2
+    assert NO_CONSENT_LOCAL not in text
 
 
 @pytest.mark.parametrize("private", [False, True])

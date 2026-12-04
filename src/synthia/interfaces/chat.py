@@ -81,6 +81,10 @@ NO_CONSENT_LOCAL: Final = (
     "this turn stayed on this machine: the remote provider has no consent; "
     "/remote on asks again"
 )
+SCREEN_STAYS_LOCAL: Final = (
+    "this chat saw the screen, so it stays on this machine until /reset; "
+    "synthia consent grant <provider> --screen lets it go"
+)
 SOURCES: Final = "sources: "
 
 type ReadLine = Callable[[str], str]
@@ -363,8 +367,8 @@ class ChatApp[T: Talk]:
         self.conversation = conversation
         self.console = console
         self._clock = clock
-        self._told_local = False
-        self._told_unconsented = False
+        # Notes said once until /reset, so a held chat is not told every turn.
+        self._told: set[str] = set()
 
     def greet(self) -> None:
         """Print who is listening and how to get help."""
@@ -425,15 +429,14 @@ class ChatApp[T: Talk]:
                 reply = await conversation.think(level)
             case UseRemote(on=on):
                 reply = await conversation.remote(on=on)
-                self._told_unconsented = False
+                self._told.discard(NO_CONSENT_LOCAL)
             case ShowModel():
                 reply = await conversation.model()
             case ShowTools():
                 reply = await conversation.tools()
             case _:
                 reply = await conversation.reset()
-                self._told_local = False
-                self._told_unconsented = False
+                self._told.clear()
         return reply
 
     async def _memory_reply(
@@ -501,12 +504,14 @@ class ChatApp[T: Talk]:
                 markup=False,
                 highlight=False,
             )
-        if report.held_private and not self._told_local:
-            self._told_local = True
-            self._note(STAYS_LOCAL)
-        if report.no_consent and not self._told_unconsented:
-            self._told_unconsented = True
-            self._note(NO_CONSENT_LOCAL)
+        for held, line in (
+            (report.held_private, STAYS_LOCAL),
+            (report.no_consent, NO_CONSENT_LOCAL),
+            (report.no_screen_consent, SCREEN_STAYS_LOCAL),
+        ):
+            if held and line not in self._told:
+                self._told.add(line)
+                self._note(line)
 
     def _note(self, text: str) -> None:
         self.console.print(

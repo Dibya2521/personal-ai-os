@@ -60,7 +60,9 @@ chat notes once
 that reason. It is never sent out. A chat that has held an image of the
 screen needs the `screen` yes too, for that turn and every later one until
 `/reset`, since an answer about the screen stays in the history after the
-image is trimmed away. Without it each request goes local the same way;
+image is trimmed away. Without it each request goes local the same way,
+and the chat notes once until `/reset`
+`this chat saw the screen, so it stays on this machine until /reset; synthia consent grant <provider> --screen lets it go`;
 with no local model it fails and names
 `synthia consent grant <provider> --screen`. `synthia look` is what sends
 such an image, and says when the screen stayed on this machine. Such a chat
