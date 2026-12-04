@@ -578,7 +578,8 @@ class RemoteConversation:
     ) -> AsyncGenerator[TurnItem]:
         """Yield the turn as the daemon streams it, then its report.
 
-        With ``screen`` the images are of the person's screen.
+        A turn cut off before its end has no report. With ``screen`` the
+        images are of the person's screen.
 
         Raises:
             ImageError: If the daemon could not send an image.
@@ -598,7 +599,8 @@ class RemoteConversation:
         try:
             while (item := await items.get()) is not _DONE:
                 yield cast("TurnItem", item)
-            yield report_from(await request)
+            if (result := await request) is not None:
+                yield report_from(result)
         except RpcError as error:
             if error.code == IMAGE_REFUSED:
                 raise ImageError(str(error)) from None

@@ -249,6 +249,18 @@ async def test_a_daemon_that_goes_away_mid_conversation_is_a_failed_answer(
                     pass
 
 
+async def test_an_answer_cut_off_before_its_end_gives_no_report(
+    tmp_path: Path,
+) -> None:
+    cut_off = [ChatChunk(text="half")]
+
+    with private_daemon(keyed(tmp_path), local=Judging(cut_off)) as info:
+        async with conversation(info, refuse) as talk:
+            items = [item async for item in talk.turn("hello")]
+
+    assert items == [ChatChunk(text="half")]
+
+
 async def test_commands_reach_the_daemon_and_come_back_as_replies(
     tmp_path: Path,
 ) -> None:
