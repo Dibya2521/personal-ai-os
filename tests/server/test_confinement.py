@@ -21,6 +21,7 @@ from synthia.memory.store import MEMORY_FILE, MemoryStore, Turn
 from synthia.persona.library import PersonaLibrary
 from synthia.server.conversation import (
     ALREADY_TALKING,
+    NO_MEMORY,
     PRIVATE_NEEDS_LOCAL,
     RESUMED_PRIVATE,
     SCREEN_TOOLS,
@@ -73,9 +74,12 @@ def conversation(
     router: Router,
     routes: LastRoute,
     memory: Remembering | None = None,
+    trace: Trace | None = None,
 ) -> Conversation:
     grant(tmp_path, PROVIDER)
-    session = ChatSession(router, PersonaLibrary(), "synthia", routes, memory=memory)
+    session = ChatSession(
+        router, PersonaLibrary(), "synthia", routes, memory=memory, trace=trace
+    )
     gateway = Gateway(
         router,
         router,
@@ -238,6 +242,39 @@ async def test_the_tools_command_says_a_screen_chat_has_none_until_reset(
 
     assert held.notes == (SCREEN_TOOLS,)
     assert [line.split(" | ")[0] for line in freed.notes] == ["read_note"]
+
+
+async def test_a_private_chat_without_memory_is_not_traced(
+    tmp_path: Path, setup: Setup
+) -> None:
+    routes = LastRoute()
+    router = Router(
+        Fake(LOCAL), Remote(Fake(REMOTE), setup.health, consented, OPENROUTER), routes
+    )
+    path = tmp_path / "trace.jsonl"
+    talk = conversation(tmp_path, router, routes, trace=Trace(path))
+
+    turned_on = await talk.private(on=True)
+    await reported(talk, "my pin is 4321")
+    shown = await talk.private(on=None)
+    steps = talk.turn("still private?")
+    await anext(steps)
+    refused = await talk.private(on=False)
+    async for _ in steps:
+        pass
+    turned_off = await talk.private(on=False)
+    await reported(talk, "hello")
+
+    on = ("private: on, nothing from here on is kept", NO_MEMORY)
+    assert [turned_on.notes, shown.notes, turned_off.notes] == [
+        on,
+        on,
+        ("private: off", NO_MEMORY),
+    ]
+    assert refused.errors == (TURN_RUNNING,)
+    records, _ = read_trace(path)
+    began = [r.question.text for r in records if isinstance(r, TurnBegan)]
+    assert began == ["hello"]
 
 
 async def test_each_chat_puts_its_own_latch_in_context() -> None:

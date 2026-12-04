@@ -177,7 +177,7 @@ HELP: Final = """\
 /image <path> [question]   send an image; quote a path that has spaces
 /think [level]             how much to think: off low medium high auto, or show it
 /remote [on|off]           send turns to the remote model, or keep them local
-/private [on|off]          stop remembering this conversation, or start again
+/private [on|off]          stop remembering and tracing this chat, or start again
 /forget                    forget the last turn, here and in memory
 /facts                     what SYNTHIA has learned about you, by number
 /forget fact <number>      forget one of those facts

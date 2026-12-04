@@ -363,7 +363,13 @@ async def test_commands_answer_with_lines_to_show(tmp_path: Path) -> None:
 
     no_memory = {"notes": ["nothing is remembered in this conversation"], "errors": []}
     assert replies[4:] == [
-        no_memory,
+        {
+            "notes": [
+                "private: on, nothing from here on is kept",
+                "nothing is remembered in this conversation",
+            ],
+            "errors": [],
+        },
         {"notes": ["no turn to forget"], "errors": []},
         no_memory,
         no_memory,

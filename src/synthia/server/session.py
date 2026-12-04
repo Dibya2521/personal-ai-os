@@ -241,7 +241,7 @@ class ChatSession:
         report can say where the turn went. ``tools`` are what the model may
         call; a call that needs approval is put to ``approver``. ``trace``
         records every step of every turn, including turns that fail, except
-        a turn asked while ``memory`` is private; ``memory`` keeps each
+        a turn asked while the chat is private; ``memory`` keeps each
         finished turn. Turns that no longer fit in the
         model's window leave it, and ``summarizer`` folds them into a summary
         the model keeps seeing; without one they are only dropped. ``limits``
@@ -274,11 +274,24 @@ class ChatSession:
         self.confinement = Confinement()
         self._pinned = ""
         self._turns = 0
+        self._private = False
 
     @property
     def turning(self) -> bool:
         """Return whether a turn of this chat is running."""
         return self._turns > 0
+
+    @property
+    def private(self) -> bool:
+        """Return whether this chat's turns are neither remembered nor traced."""
+        return self.memory.private if self.memory is not None else self._private
+
+    @private.setter
+    def private(self, on: bool) -> None:
+        if self.memory is not None:
+            self.memory.private = on
+        else:
+            self._private = on
 
     @property
     def may_leave(self) -> bool:
@@ -580,7 +593,7 @@ class ChatSession:
             if searching is None
             else self._searched_first(searching, request, text, answer)
         )
-        if self._trace is None or (self.memory is not None and self.memory.private):
+        if self._trace is None or self.private:
             return run
         self._trace.begin(
             text, self.persona.name, self.reasoning, use_remote=self.may_leave

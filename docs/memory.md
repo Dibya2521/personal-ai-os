@@ -176,7 +176,7 @@ waits for it to finish, and prints the same counts.
 
 | In the chat | What it does |
 | --- | --- |
-| `/private on` | stops remembering this chat from here on; `/private off` starts again |
+| `/private on` | stops remembering and tracing this chat from here on, also when memory could not be opened; `/private off` starts again |
 | `/forget` | takes the last turn out of the chat and out of memory |
 | `/facts` | lists the facts held, by number |
 | `/forget fact <number>` | forgets one fact |

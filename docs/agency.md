@@ -235,7 +235,7 @@ arguments, ok or failed, flags, seconds and result; then the answer, or why the
 turn ended without one. Texts are cut to 2,000 characters with their full
 length kept. The key never appears, because no step carries it. Text that
 cannot be stored as UTF-8 (half an emoji from a model) is mended rather than
-crashing the trace.
+crashing the trace. A turn of a private chat (`/private on`) is not traced.
 
 `synthia trace` shows the latest session as a tree, `synthia trace <session>`
 another one, and `synthia trace --list` lists them.

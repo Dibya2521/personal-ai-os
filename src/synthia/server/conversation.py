@@ -138,7 +138,7 @@ class Talk(Protocol):
         ...
 
     async def private(self, *, on: bool | None) -> Reply:
-        """Stop or resume remembering turns, or show which."""
+        """Stop or resume remembering and tracing turns, or show which."""
         ...
 
     async def forget(self) -> Reply:
@@ -361,14 +361,21 @@ class Conversation:
         return note("conversation forgotten")
 
     async def private(self, *, on: bool | None) -> Reply:
-        """Stop or resume remembering turns, or with None say which."""
-        memory = self.session.memory
-        if memory is None:
-            return note(NO_MEMORY)
+        """Stop or resume remembering and tracing turns, or with None say which.
+
+        A switch is refused while a turn runs, which was traced from its start.
+        """
         if on is not None:
-            memory.private = on
-        if memory.private:
-            return note("private: on, nothing from here on is remembered")
+            if self.session.turning:
+                return error(TURN_RUNNING)
+            self.session.private = on
+        if self.session.memory is None:
+            state = (
+                "on, nothing from here on is kept" if self.session.private else "off"
+            )
+            return note(f"private: {state}", NO_MEMORY)
+        if self.session.private:
+            return note("private: on, nothing from here on is remembered or traced")
         return note("private: off, each finished turn is remembered")
 
     async def forget(self) -> Reply:

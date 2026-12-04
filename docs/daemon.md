@@ -78,7 +78,7 @@ Messages are JSON-RPC 2.0, one per WebSocket text frame.
 | `turn` | `text`, `plan` (bool), `deep` (bool: first run one deep `search_knowledge` for `text`, as `/deep` does; a conversation with no knowledge index fails with `-32001`), `images` (file paths), `screen` (bool: the images are of the person's screen, so they leave only with the `screen` yes) | the report: `route`, `model`, `prompt_tokens`, `completion_tokens`, `seconds`, `reasoning`, `confined` (true once the conversation holds private text: it stays on this machine until `reset`), `no_consent`, `held_private` and `no_screen_consent` (true when the provider's missing `chat` yes, private text, or the missing `screen` yes kept the turn local), `sources` (the citations, `name/path:start-end`, of the passages of the person's files that `search_knowledge` showed in the turn, in the order first shown, each once; `synthia chat` lists them in a dim line under the answer) |
 | `think` | `level`: `off`, `low`, `medium`, `high`, `auto`, or null to ask | a reply |
 | `remote` | `on`: true, false, or null to ask | a reply; in a conversation that holds private text, the choice is kept but the reply says remote stays off, with the reason, until `reset` |
-| `private` | `on`: true (stop remembering this conversation), false, or null to ask | a reply |
+| `private` | `on`: true (stop remembering and tracing this conversation), false, or null to ask | a reply |
 | `forget` | `{}` | a reply; the last turn leaves the conversation and memory |
 | `facts` | `{}` | a reply listing the facts held about the person, by number |
 | `forget_fact` | `fact`: a number as `facts` lists it | a reply |
