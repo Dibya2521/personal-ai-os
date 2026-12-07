@@ -78,7 +78,8 @@ async def look(
     return report
 
 
-async def _refuse(_tool: str, _arguments: str, *, confined: bool) -> bool:
+async def refuse_every_tool(_tool: str, _arguments: str, *, confined: bool) -> bool:
+    """Answer no to every tool the model asks to run."""
     del confined
     return False
 
@@ -105,7 +106,7 @@ async def look_through_daemon(  # noqa: PLR0913 - each is a separate choice of t
         GatewayError: If no model could answer.
     """
     info = await current_daemon(home)
-    async with conversation(info, _refuse, consent) as talk:
+    async with conversation(info, refuse_every_tool, consent) as talk:
         await talk.private(on=True)
         if use_remote:
             told(await talk.remote(on=True))

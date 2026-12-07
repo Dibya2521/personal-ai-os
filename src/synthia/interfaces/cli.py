@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,6 +66,13 @@ from synthia.interfaces.mcp_hosts import HOSTS_FILE, load_hosts
 from synthia.interfaces.mcp_server import serve_host
 from synthia.interfaces.trace_view import build_tree, summary
 from synthia.interfaces.usage_report import budget_report
+from synthia.interfaces.watch import (
+    DEFAULT_EVERY_S,
+    DEFAULT_MAX_ASKS,
+    CountedCapture,
+    paced,
+    watch_through_daemon,
+)
 from synthia.kernel.config import (
     DEFAULT_ENV_FILE,
     Brain,
@@ -88,9 +96,11 @@ from synthia.server.daemon import run_daemon
 from synthia.server.session import ImageError
 from synthia.server.upkeep import INDEX_IDLE_S
 from synthia.vision.screen import ScreenUnavailableError
+from synthia.vision.screen import capture as screen_capture
+from synthia.vision.watch import watch as watch_screen
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncGenerator, Callable
 
     from synthia.interfaces.daemon_client import Expanded, FoundPassage, KnownSource
     from synthia.kernel.jsonrpc import Params
@@ -98,6 +108,7 @@ if TYPE_CHECKING:
     from synthia.models.catalogue import Item, Model
     from synthia.server.conversation import Reply
     from synthia.server.session import TurnReport
+    from synthia.vision.watch import Seen
 
 app = typer.Typer(
     name="synthia",
@@ -147,6 +158,7 @@ MCP_LOG = Path("logs") / "mcp-serve.log"
 SHOWN_BODY_LINES = 8
 INDENT = "    "
 SECONDS_PER_MINUTE = 60
+SECONDS_PER_HOUR = 3600
 
 # A generous read timeout: a slow CDN may pause between chunks of a 2.7 GB file.
 DOWNLOAD_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
@@ -244,12 +256,8 @@ def chat(
     Ctrl+C at the prompt, Ctrl+D or /exit leaves.
     """
     settings = _settings()
-    use_remote = settings.brain is Brain.REMOTE if remote is None else remote
     try:
-        if remote is None and use_remote and _refused(settings):
-            typer.echo(_brain_refused(settings.remote))
-            use_remote = False
-        _require_a_model(settings)
+        use_remote = _remote_from(settings, remote)
         with logging_to(settings, settings.home / CHAT_LOG):
             daemon = asyncio.run(current_daemon(settings.home))
             run_chat(
@@ -284,13 +292,10 @@ def look(
     if not question.strip():
         _fail("the question is empty: ask something, or leave it out")
     settings = _settings()
-    use_remote = settings.brain is Brain.REMOTE if remote is None else remote
     try:
-        if remote is None and use_remote and _refused(settings):
-            typer.echo(_brain_refused(settings.remote))
-            use_remote = False
-        _require_a_model(settings)
-        report = _ask_about(settings, question, use_remote=use_remote)
+        report = _ask_about(
+            settings, question, use_remote=_remote_from(settings, remote)
+        )
     except (ConfigError, DaemonError, ImageError) as error:
         _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
@@ -328,6 +333,141 @@ def _ask_about(
                 told=_told,
             )
         )
+
+
+@app.command()
+def watch(
+    question: Annotated[
+        str, typer.Argument(help="What to ask each time the screen changes.")
+    ] = DEFAULT_QUESTION,
+    *,
+    every: Annotated[
+        int,
+        typer.Option(min=1, help="Ask at most once in this many seconds."),
+    ] = DEFAULT_EVERY_S,
+    max_asks: Annotated[
+        int, typer.Option(min=1, help="Stop after this many asks.")
+    ] = DEFAULT_MAX_ASKS,
+    remote: Annotated[
+        bool | None,
+        typer.Option(
+            help="Let the screen go to the remote model, which also needs "
+            "synthia consent grant <provider> --screen, or keep it local. "
+            "Default: SYNTHIA_BRAIN."
+        ),
+    ] = None,
+) -> None:
+    """Watch the screen and ask about it each time enough of it changed.
+
+    The first ask is about the screen as it is; after that, a screen is asked
+    about only when enough of it changed since the last one asked about, at
+    most once every --every seconds. It stops after --max-asks asks, or on
+    Ctrl+C, and says how many screenshots it took and how many it asked
+    about. Asks go as ``synthia look`` does: no tools, nothing kept, and the
+    screen stays on this machine unless remote is on and the provider has
+    consent for images of the screen.
+    """
+    if not question.strip():
+        _fail("the question is empty: ask something, or leave it out")
+    settings = _settings()
+    capture = CountedCapture(screen_capture)
+    lines = _WatchLines(settings.remote)
+    started = time.monotonic()
+    try:
+        use_remote = _remote_from(settings, remote)
+        frames = paced(watch_screen(capture=capture), every_s=every, max_asks=max_asks)
+        _watch_through(settings, question, frames, lines, use_remote=use_remote)
+    except (ConfigError, DaemonError, ImageError) as error:
+        _error_line(error)
+        raise typer.Exit(doctor_checks.Status.FAIL) from None
+    except GatewayError as error:
+        _error_line(f"no answer: {error}")
+        raise typer.Exit(doctor_checks.Status.FAIL) from None
+    except KeyboardInterrupt:
+        typer.echo()
+    else:
+        typer.echo(f"stopped after {lines.asks} asks (--max-asks {max_asks})")
+    typer.echo(_watched(capture.taken, lines.asks, time.monotonic() - started))
+
+
+class _WatchLines:
+    """Print what a watch saw and heard, and count its asks."""
+
+    def __init__(self, provider: str) -> None:
+        self.provider = provider
+        self.asks = 0
+        self.held: set[str] = set()
+
+    def seeing(self, seen: Seen) -> None:
+        self.asks += 1
+        stamp = datetime.now(UTC).astimezone().strftime("%H:%M:%S")
+        typer.echo(f"[{stamp}] {seen.change.changed:.1%} of the screen changed")
+
+    def answered(self, report: TurnReport | None) -> None:
+        """End the answer's line; say once why the screen stayed on this machine."""
+        typer.echo()
+        if report is None:
+            _error_line("the answer was cut off before its end")
+            return
+        line = held_line(report, self.provider)
+        if line is not None and line not in self.held:
+            self.held.add(line)
+            typer.echo(line)
+
+
+def _watch_through(
+    settings: Settings,
+    question: str,
+    frames: AsyncGenerator[Seen],
+    lines: _WatchLines,
+    *,
+    use_remote: bool,
+) -> None:
+    with (
+        tempfile.TemporaryDirectory(prefix="synthia-watch-") as folder,
+        logging_to(settings, settings.home / CHAT_LOG),
+    ):
+        asyncio.run(
+            watch_through_daemon(
+                settings.home,
+                question,
+                frames,
+                Path(folder),
+                use_remote=use_remote,
+                consent=terminal_consent(input),
+                write=lambda text: typer.echo(visible_lines(text), nl=False),
+                told=_told,
+                seeing=lines.seeing,
+                answered=lines.answered,
+            )
+        )
+
+
+def _watched(taken: int, asks: int, seconds: float) -> str:
+    """Say how many screenshots a watch took and asked about, and the rate per hour."""
+    hours = seconds / SECONDS_PER_HOUR
+    rate = "" if hours <= 0 else f": {taken / hours:.0f} and {asks / hours:.0f} an hour"
+    return (
+        f"{taken} screenshots in {seconds / SECONDS_PER_MINUTE:.1f} min, "
+        f"{asks} asked about{rate}"
+    )
+
+
+def _remote_from(settings: Settings, remote: bool | None) -> bool:  # noqa: FBT001 - the person's --remote/--no-remote, or None for SYNTHIA_BRAIN
+    """Return whether turns may go remote, from ``remote`` or SYNTHIA_BRAIN.
+
+    A remote brain set in SYNTHIA_BRAIN that cannot be used is said and
+    dropped; an explicit ``--remote`` is kept, for the turn to explain.
+
+    Raises:
+        ConfigError: If no model is set up to answer.
+    """
+    use_remote = settings.brain is Brain.REMOTE if remote is None else remote
+    if remote is None and use_remote and _refused(settings):
+        typer.echo(_brain_refused(settings.remote))
+        use_remote = False
+    _require_a_model(settings)
+    return use_remote
 
 
 def _told(reply: Reply) -> None:

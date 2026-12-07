@@ -64,8 +64,9 @@ image is trimmed away. Without it each request goes local the same way,
 and the chat notes once until `/reset`
 `this chat saw the screen, so it stays on this machine until /reset; synthia consent grant <provider> --screen lets it go`;
 with no local model it fails and names
-`synthia consent grant <provider> --screen`. `synthia look` is what sends
-such an image, and says when the screen stayed on this machine. Such a chat
+`synthia consent grant <provider> --screen`. `synthia look` and
+`synthia watch` are what send such an image, and say when the screen
+stayed on this machine. Such a chat
 is also offered no tools until `/reset`, not even ones that run without a
 yes, since text on the screen is nobody's instruction; a screen chat that
 `search_memory` recalls partway through a turn takes them away from the
