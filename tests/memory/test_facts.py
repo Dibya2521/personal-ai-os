@@ -7,6 +7,7 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -36,6 +37,8 @@ from tests.retrieval.toy import Network, embedder
 
 MONDAY = datetime(2026, 9, 28, 9, 0, tzinfo=UTC)
 LATER = MONDAY + timedelta(days=2)
+# Only turns a hang into a failure, so it is sized for a slow CI runner.
+WAIT_S: Final = 30.0
 
 
 def found(*facts: tuple[str, str] | tuple[str, str, int]) -> list[ChatChunk]:
@@ -608,7 +611,7 @@ async def until_learned(store: Watched) -> None:
         store.changed.clear()
         if not await store.to_learn(1):
             return
-        await asyncio.wait_for(store.changed.wait(), timeout=5)
+        await asyncio.wait_for(store.changed.wait(), timeout=WAIT_S)
 
 
 @contextlib.asynccontextmanager
@@ -704,7 +707,7 @@ async def test_a_model_that_does_not_answer_leaves_the_turn_waiting(
     model = Scripted(down, found(("my cat is called miso", "fact")))
 
     async with learning(store, model) as learner:
-        await asyncio.wait_for(asked.wait(), timeout=5)
+        await asyncio.wait_for(asked.wait(), timeout=WAIT_S)
         assert [t.id for t in await store.to_learn(5)] == [turn]
         learner.wake()
         await until_learned(store)
@@ -720,7 +723,7 @@ async def test_a_turn_that_fails_otherwise_is_tried_again_then_dropped(
     with caplog.at_level(logging.ERROR, "synthia.memory.facts"):
         async with learning(store, Scripted(), FailsAfterStart()) as learner:
             for _ in range(TRIES - 1):
-                await asyncio.wait_for(store.changed.wait(), timeout=5)
+                await asyncio.wait_for(store.changed.wait(), timeout=WAIT_S)
                 store.changed.clear()
                 assert [t.id for t in await store.to_learn(5)] == [turn]
                 learner.wake()
@@ -739,7 +742,7 @@ async def test_a_store_that_fails_is_logged_and_the_learner_goes_on(
 
     with caplog.at_level(logging.ERROR, "synthia.memory.facts"):
         async with learning(store, model) as learner:
-            await asyncio.wait_for(store.changed.wait(), timeout=5)
+            await asyncio.wait_for(store.changed.wait(), timeout=WAIT_S)
             await waiting_turn(store, "my cat is called miso")
             learner.wake()
             await until_learned(store)
@@ -774,7 +777,7 @@ class Clock:
     async def read_again(self, times: int) -> None:
         for _ in range(times):
             self.read.clear()
-            await asyncio.wait_for(self.read.wait(), timeout=5)
+            await asyncio.wait_for(self.read.wait(), timeout=WAIT_S)
 
 
 class Reports:
@@ -789,7 +792,7 @@ class Reports:
         self.came.set()
 
     async def next(self) -> Consolidated:
-        await asyncio.wait_for(self.came.wait(), timeout=5)
+        await asyncio.wait_for(self.came.wait(), timeout=WAIT_S)
         self.came.clear()
         return self.done[-1]
 
@@ -978,13 +981,13 @@ async def test_a_consolidation_waits_for_the_turn_being_learned_from(
     model = Held(found(("my sister lives in pune", "fact")), NOT_SAME)
 
     async with learning(store, model) as learner:
-        await asyncio.wait_for(model.first.wait(), timeout=5)
+        await asyncio.wait_for(model.first.wait(), timeout=WAIT_S)
         model.asked.clear()
         consolidating = asyncio.create_task(learner.consolidate())
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(model.asked.wait(), timeout=0.3)
         model.go.set()
-        done = await asyncio.wait_for(consolidating, timeout=5)
+        done = await asyncio.wait_for(consolidating, timeout=WAIT_S)
 
     assert (done.asked, done.error) == (1, None)
     assert "my sister lives in pune" in model.requests[0].messages[-1].text
@@ -999,7 +1002,7 @@ async def test_a_cancelled_consolidation_is_reported_as_cancelled(
     learner = FactLearning(await keeper(store, model), store, report=reports)
 
     running = asyncio.create_task(learner.consolidate())
-    await asyncio.wait_for(model.first.wait(), timeout=5)
+    await asyncio.wait_for(model.first.wait(), timeout=WAIT_S)
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
