@@ -253,7 +253,7 @@ async def test_a_private_turn_is_not_traced_and_the_next_one_is(
     memory.private = False
     await drain(session, "hello")
 
-    assert "4321" not in path.read_text(encoding="utf-8")
+    assert "bank PIN" not in path.read_text(encoding="utf-8")
     records = dumps(path)
     assert [(r["turn"], r["kind"]) for r in records] == [
         (1, "turn"),
