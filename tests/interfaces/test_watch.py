@@ -15,7 +15,14 @@ from synthia.interfaces.cli import app
 from synthia.interfaces.daemon_client import conversation
 from synthia.interfaces.doctor import Status
 from synthia.interfaces.look import STAYED_PRIVATE, stayed_local
-from synthia.interfaces.watch import CountedCapture, paced, watch_through_daemon
+from synthia.interfaces.watch import (
+    CountedCapture,
+    Verdict,
+    paced,
+    until_question,
+    verdict,
+    watch_through_daemon,
+)
 from synthia.kernel.config import Settings
 from synthia.kernel.consent import ConsentBook, Scope
 from synthia.server.session import TurnReport
@@ -159,6 +166,10 @@ async def test_each_ask_carries_only_its_own_screen_and_no_tools(
         if text:
             events.append(f"said {text}")
 
+    def answered(report: TurnReport | None) -> bool:
+        reports.append(report)
+        return True
+
     with private_daemon(settings, _provider(sent), remote=SEEING):
         await watch_through_daemon(
             tmp_path,
@@ -170,7 +181,7 @@ async def test_each_ask_carries_only_its_own_screen_and_no_tools(
             write=write,
             told=lambda _: None,
             seeing=lambda seen: events.append(f"saw {seen.change.changed}"),
-            answered=reports.append,
+            answered=answered,
         )
 
     assert len(sent) == 2
@@ -201,7 +212,7 @@ async def test_a_watch_is_not_remembered_so_the_chat_before_it_resumes(
             write=lambda _: None,
             told=lambda _: None,
             seeing=lambda _: None,
-            answered=lambda _: None,
+            answered=lambda _: True,
         )
         async with conversation(info, refuse) as talk:
             resumed = await talk.resume()
@@ -235,10 +246,14 @@ def _scripted_screen(monkeypatch: pytest.MonkeyPatch, shots: int) -> None:
     monkeypatch.setattr(cli, "watch_screen", watch_screen)
 
 
-def _daemon(reports: list[TurnReport | None]) -> Callable[..., object]:
+def _daemon(
+    reports: list[TurnReport | None],
+    answers: list[str] | None = None,
+    asked: list[str] | None = None,
+) -> Callable[..., object]:
     async def daemon(
         _home: Path,
-        _question: str,
+        question: str,
         frames: AsyncGenerator[Seen],
         _folder: Path,
         **kwargs: object,
@@ -248,9 +263,12 @@ def _daemon(reports: list[TurnReport | None]) -> Callable[..., object]:
         assert callable(write)
         assert callable(answered)
         async for seen in frames:
+            if asked is not None:
+                asked.append(question)
             seeing(seen)
-            write("an editor")
-            answered(reports.pop(0))
+            write("an editor" if answers is None else answers.pop(0))
+            if not answered(reports.pop(0)):
+                return
 
     return daemon
 
@@ -320,3 +338,120 @@ def test_a_watch_with_nothing_to_ask_or_no_room_never_reads_the_screen(
     result = CliRunner().invoke(app, ["watch", *arguments])
 
     assert result.exit_code == Status.FAIL
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("YES", Verdict.YES),
+        ("Yes.", Verdict.YES),
+        ("**Yes**, the build finished.", Verdict.YES),
+        ("  yes\nthe dialog is gone", Verdict.YES),
+        ("No", Verdict.NO),
+        ("NO.", Verdict.NO),
+        ("No, it does not say yes.", Verdict.NO),
+        ("", Verdict.UNCLEAR),
+        ("   ", Verdict.UNCLEAR),
+        ("Maybe", Verdict.UNCLEAR),
+        ("The answer is yes.", Verdict.UNCLEAR),
+        ("Yesterday's build is shown.", Verdict.UNCLEAR),
+        ("Nothing has changed.", Verdict.UNCLEAR),
+    ],
+)
+def test_a_verdict_is_read_from_the_first_word_only(
+    answer: str, expected: Verdict
+) -> None:
+    assert verdict(answer) is expected
+
+
+def test_the_until_question_carries_the_condition_and_asks_for_yes_or_no() -> None:
+    asked = until_question("  the build finished \n")
+
+    assert "the build finished?" in asked
+    assert "YES or NO as your first word" in asked
+
+
+async def test_a_watch_stops_as_soon_as_it_is_told_to(tmp_path: Path) -> None:
+    settings = _home(tmp_path, Scope.CHAT, Scope.SCREEN)
+    sent: list[dict[str, object]] = []
+
+    with private_daemon(settings, _provider(sent), remote=SEEING):
+        await watch_through_daemon(
+            tmp_path,
+            "is it done?",
+            _frames(3),
+            tmp_path,
+            use_remote=True,
+            consent=_agree,
+            write=lambda _: None,
+            told=lambda _: None,
+            seeing=lambda _: None,
+            answered=lambda _: False,
+        )
+
+    assert len(sent) == 1
+
+
+DONE = TurnReport("remote", "vendor/free", 9, 3, 0.5)
+
+
+@pytest.mark.usefixtures("home")
+def test_until_says_not_yet_then_rings_and_stops_at_the_first_yes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    _scripted_screen(monkeypatch, shots=5)
+    monkeypatch.setattr(
+        cli,
+        "watch_through_daemon",
+        _daemon([DONE] * 3, ["No, still building.", "**Yes**, it says done."], asked),
+    )
+
+    result = CliRunner().invoke(
+        app, ["watch", "--until", "the build finished", "--every", "1"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert asked == [until_question("the build finished")] * 2
+    assert result.stdout.count("25.0% changed: not yet") == 1
+    assert "still building" not in result.stdout
+    assert "25.0% changed: yes\n**Yes**, it says done.\n\a" in result.stdout
+    assert "without a yes" not in result.stdout
+    assert ", 2 asked about: " in result.stdout
+
+
+@pytest.mark.usefixtures("home")
+def test_until_shows_an_unclear_answer_and_exits_1_without_a_yes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _scripted_screen(monkeypatch, shots=5)
+    monkeypatch.setattr(
+        cli, "watch_through_daemon", _daemon([DONE] * 2, ["Hard to say.", "No."])
+    )
+
+    result = CliRunner().invoke(
+        app, ["watch", "--until", "it is done", "--every", "1", "--max-asks", "2"]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "no clear yes or no, so not yet\nHard to say.\n" in result.stdout
+    assert "\a" not in result.stdout
+    assert "stopped after 2 asks without a yes (--max-asks 2)" in result.stdout
+
+
+@pytest.mark.usefixtures("home")
+@pytest.mark.parametrize(
+    "arguments", [["what is this?", "--until", "done"], ["--until", "  "]]
+)
+def test_until_with_a_question_or_nothing_to_wait_for_is_refused(
+    monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    def never(_: Region | None) -> Screenshot:
+        raise AssertionError
+
+    monkeypatch.setattr(cli, "screen_capture", never)
+
+    result = CliRunner().invoke(app, ["watch", *arguments])
+
+    assert result.exit_code == Status.FAIL
+    assert "--until" in result.stderr

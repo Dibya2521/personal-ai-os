@@ -12,7 +12,7 @@ import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, NoReturn, assert_never, override
 
 import httpx
 import typer
@@ -70,7 +70,10 @@ from synthia.interfaces.watch import (
     DEFAULT_EVERY_S,
     DEFAULT_MAX_ASKS,
     CountedCapture,
+    Verdict,
     paced,
+    until_question,
+    verdict,
     watch_through_daemon,
 )
 from synthia.kernel.config import (
@@ -159,6 +162,7 @@ SHOWN_BODY_LINES = 8
 INDENT = "    "
 SECONDS_PER_MINUTE = 60
 SECONDS_PER_HOUR = 3600
+BELL = "\a"
 
 # A generous read timeout: a slow CDN may pause between chunks of a 2.7 GB file.
 DOWNLOAD_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
@@ -338,9 +342,21 @@ def _ask_about(
 @app.command()
 def watch(
     question: Annotated[
-        str, typer.Argument(help="What to ask each time the screen changes.")
-    ] = DEFAULT_QUESTION,
+        str | None,
+        typer.Argument(
+            help="What to ask each time the screen changes. "
+            f'Default: "{DEFAULT_QUESTION}"',
+            show_default=False,
+        ),
+    ] = None,
     *,
+    until: Annotated[
+        str | None,
+        typer.Option(
+            help="Instead of a question, a condition to wait for: each change "
+            "asks whether it holds, and the first yes ends the watch."
+        ),
+    ] = None,
     every: Annotated[
         int,
         typer.Option(min=1, help="Ask at most once in this many seconds."),
@@ -365,18 +381,19 @@ def watch(
     Ctrl+C, and says how many screenshots it took and how many it asked
     about. Asks go as ``synthia look`` does: no tools, nothing kept, and the
     screen stays on this machine unless remote is on and the provider has
-    consent for images of the screen.
+    consent for images of the screen. With --until, each answer is read as
+    a yes or no; the first yes is shown with the terminal bell and ends the
+    watch with exit 0, and a watch that ends without one exits 1.
     """
-    if not question.strip():
-        _fail("the question is empty: ask something, or leave it out")
+    asked = _watch_question(question, until)
     settings = _settings()
     capture = CountedCapture(screen_capture)
-    lines = _WatchLines(settings.remote)
+    lines = (_UntilLines if until is not None else _WatchLines)(settings.remote)
     started = time.monotonic()
     try:
         use_remote = _remote_from(settings, remote)
         frames = paced(watch_screen(capture=capture), every_s=every, max_asks=max_asks)
-        _watch_through(settings, question, frames, lines, use_remote=use_remote)
+        _watch_through(settings, asked, frames, lines, use_remote=use_remote)
     except (ConfigError, DaemonError, ImageError) as error:
         _error_line(error)
         raise typer.Exit(doctor_checks.Status.FAIL) from None
@@ -386,33 +403,121 @@ def watch(
     except KeyboardInterrupt:
         typer.echo()
     else:
-        typer.echo(f"stopped after {lines.asks} asks (--max-asks {max_asks})")
+        lines.ended(max_asks)
     typer.echo(_watched(capture.taken, lines.asks, time.monotonic() - started))
+    raise typer.Exit(lines.exit_code)
+
+
+def _watch_question(question: str | None, until: str | None) -> str:
+    """Return what each ask of a watch says; exit 2 on an empty or doubled ask."""
+    if until is None:
+        asked = DEFAULT_QUESTION if question is None else question
+        if not asked.strip():
+            _fail("the question is empty: ask something, or leave it out")
+        return asked
+    if question is not None:
+        _fail("give a question or --until, not both")
+    if not until.strip():
+        _fail("the --until condition is empty: say what to wait for")
+    return until_question(until)
+
+
+def _stamp() -> str:
+    return datetime.now(UTC).astimezone().strftime("[%H:%M:%S]")
 
 
 class _WatchLines:
-    """Print what a watch saw and heard, and count its asks."""
+    """Print each answer of a watch as it comes, and count the asks."""
 
     def __init__(self, provider: str) -> None:
         self.provider = provider
-        self.asks = 0
+        self.asks: int = 0
         self.held: set[str] = set()
+
+    @property
+    def exit_code(self) -> int:
+        return 0
+
+    def write(self, text: str) -> None:
+        typer.echo(visible_lines(text), nl=False)
 
     def seeing(self, seen: Seen) -> None:
         self.asks += 1
-        stamp = datetime.now(UTC).astimezone().strftime("%H:%M:%S")
-        typer.echo(f"[{stamp}] {seen.change.changed:.1%} of the screen changed")
+        typer.echo(f"{_stamp()} {seen.change.changed:.1%} of the screen changed")
 
-    def answered(self, report: TurnReport | None) -> None:
-        """End the answer's line; say once why the screen stayed on this machine."""
+    def answered(self, report: TurnReport | None) -> bool:
+        """End the answer's line, say why the screen stayed here once, go on."""
         typer.echo()
         if report is None:
             _error_line("the answer was cut off before its end")
-            return
+        else:
+            self.say_held(report)
+        return True
+
+    def say_held(self, report: TurnReport) -> None:
+        """Say why the screen stayed on this machine, each reason once."""
         line = held_line(report, self.provider)
         if line is not None and line not in self.held:
             self.held.add(line)
             typer.echo(line)
+
+    def ended(self, max_asks: int) -> None:
+        typer.echo(f"stopped after {self.asks} asks (--max-asks {max_asks})")
+
+
+class _UntilLines(_WatchLines):
+    """Keep each answer of a --until watch whole, and stop at the first yes."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(provider)
+        self.answer: list[str] = []
+        self.header = ""
+        self.met = False
+
+    @property
+    @override
+    def exit_code(self) -> int:
+        return 0 if self.met else 1
+
+    @override
+    def write(self, text: str) -> None:
+        self.answer.append(text)
+
+    @override
+    def seeing(self, seen: Seen) -> None:
+        self.asks += 1
+        self.header = f"{_stamp()} {seen.change.changed:.1%} changed"
+
+    @override
+    def answered(self, report: TurnReport | None) -> bool:
+        """Say yes with the bell and stop, or say not yet and go on."""
+        answer = "".join(self.answer).strip()
+        self.answer.clear()
+        if report is None:
+            _error_line("the answer was cut off before its end")
+            return True
+        match found := verdict(answer):
+            case Verdict.YES:
+                typer.echo(f"{self.header}: yes")
+                typer.echo(visible_lines(answer))
+                typer.echo(BELL, nl=False)
+                self.met = True
+            case Verdict.NO:
+                typer.echo(f"{self.header}: not yet")
+            case Verdict.UNCLEAR:
+                typer.echo(f"{self.header}: no clear yes or no, so not yet")
+                typer.echo(visible_lines(answer))
+            case _:
+                assert_never(found)
+        self.say_held(report)
+        return not self.met
+
+    @override
+    def ended(self, max_asks: int) -> None:
+        if not self.met:
+            typer.echo(
+                f"stopped after {self.asks} asks without a yes (--max-asks {max_asks})"
+            )
 
 
 def _watch_through(
@@ -435,7 +540,7 @@ def _watch_through(
                 Path(folder),
                 use_remote=use_remote,
                 consent=terminal_consent(input),
-                write=lambda text: typer.echo(visible_lines(text), nl=False),
+                write=lines.write,
                 told=_told,
                 seeing=lines.seeing,
                 answered=lines.answered,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import aclosing
+from enum import Enum, auto
 from typing import TYPE_CHECKING, Final
 
 from synthia.interfaces.daemon_client import DaemonError, conversation, current_daemon
@@ -27,6 +28,42 @@ DEFAULT_EVERY_S: Final = 60
 DEFAULT_MAX_ASKS: Final = 20
 """A run stops by itself after 20 asks: a tenth of the default 200 remote
 requests a day, however long the screen keeps changing."""
+
+VERDICT_MARKS: Final = "*_.,:;!"
+"""Markdown emphasis and punctuation a model puts around its first word, as in
+``**Yes**,`` or ``No.``."""
+
+
+class Verdict(Enum):
+    """What an answer to ``until_question`` says about the condition."""
+
+    YES = auto()
+    NO = auto()
+    UNCLEAR = auto()
+
+
+VERDICT_WORDS: Final = {"yes": Verdict.YES, "no": Verdict.NO}
+
+
+def until_question(condition: str) -> str:
+    """Return the question that asks whether ``condition`` holds on the screen."""
+    return (
+        f"Does this hold on the screen: {condition.strip()}?\n"
+        "Answer YES or NO as your first word, then say in one sentence what "
+        "you see that decides it."
+    )
+
+
+def verdict(answer: str) -> Verdict:
+    """Read an answer to ``until_question`` by its first word only.
+
+    A yes or no later in the answer does not count, so "No, it does not say
+    yes" is a no, and an answer that opens with anything else is unclear.
+    """
+    words = answer.split(maxsplit=1)
+    if not words:
+        return Verdict.UNCLEAR
+    return VERDICT_WORDS.get(words[0].strip(VERDICT_MARKS).casefold(), Verdict.UNCLEAR)
 
 
 class CountedCapture:
@@ -85,7 +122,7 @@ async def watch_through_daemon(  # noqa: PLR0913 - each is a separate choice of 
     write: Callable[[str], None],
     told: Callable[[Reply], None],
     seeing: Callable[[Seen], None],
-    answered: Callable[[TurnReport | None], None],
+    answered: Callable[[TurnReport | None], bool],
 ) -> None:
     """Ask the running daemon ``question`` about each of ``frames``, until they end.
 
@@ -94,7 +131,8 @@ async def watch_through_daemon(  # noqa: PLR0913 - each is a separate choice of 
     request carries only the screen it asks about. Each screen is written to
     ``folder`` as a PNG for the daemon to read. ``seeing`` hears of a frame
     before its answer streams through ``write``, and ``answered`` gets the
-    turn's report, ``None`` if the answer was cut off before its end. With
+    turn's report, ``None`` if the answer was cut off before its end, and
+    returns whether to go on watching. With
     ``use_remote`` remote is switched on first, as ``/remote on`` does, and
     ``consent`` asks for the chat's yes if none is saved; ``told`` gets that
     switch's reply.
@@ -118,4 +156,5 @@ async def watch_through_daemon(  # noqa: PLR0913 - each is a separate choice of 
                     raise DaemonError(msg)
                 image.write_bytes(png(shrink(seen.shot.pixels)))
                 seeing(seen)
-                answered(await look(talk, question, image, write))
+                if not answered(await look(talk, question, image, write)):
+                    return
