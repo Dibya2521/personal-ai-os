@@ -89,7 +89,12 @@ def probe_window() -> Iterator[Region]:
     """A solid, borderless, topmost, layered window of ``PROBE_RGB``, and its place."""
     import tkinter as tk  # noqa: PLC0415 - only the Windows tests open a window
 
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(
+            f"Tk cannot start in this Python, so there is no probe window: {error}"
+        )
     root.overrideredirect(boolean=True)
     root.geometry("160x90+200+200")
     root.configure(bg="#{:02x}{:02x}{:02x}".format(*PROBE_RGB))
