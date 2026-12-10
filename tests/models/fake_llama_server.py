@@ -3,8 +3,8 @@
 ``/health`` answers as llama-server does. ``/v1/chat/completions`` requires
 the launch key and streams back ``echo: `` plus the last user text, after
 one piece of reasoning when ``chat_template_kwargs.enable_thinking`` is true.
-``/v1/chat/completions/control`` answers as llama-server b11130 did in a real
-run: ``reasoning_end`` for a streaming completion gives ``success: true``, an
+``/v1/chat/completions/control`` answers as llama-server b11130 and b13132 did
+in real runs: ``reasoning_end`` for a streaming completion gives ``success: true``, an
 unknown id 200 with ``success: false``, an unknown action 400.
 ``GET /fake/controls`` lists the control bodies received, for tests.
 

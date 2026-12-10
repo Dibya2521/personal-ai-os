@@ -81,5 +81,6 @@ Checked against llama-server b11130 with Qwen3.5-4B: the completion id is each
 chunk's `id` field; the post was answered `{"success": true}` and the answer
 began 1.2 seconds later, after two more thinking chunks that were already on
 their way. An unknown id is answered 200 with `{"success": false}`, not with an
-error status, so the reply body is read. The allowances and the rule weights
+error status, so the reply body is read. On b13132, Qwen3.5-4B and
+LFM3-Omni-2B gave the same three answers, and an unknown action gave 400. The allowances and the rule weights
 are starting values: a benchmark of real questions should set them.

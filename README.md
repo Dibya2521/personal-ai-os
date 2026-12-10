@@ -165,7 +165,8 @@ in [`docs/gateway.md`](docs/gateway.md).
   leaves the machine, so the provider never
   sees a request over the limit. Every call is accounted per model, and
   `synthia budget --check` compares the count with OpenRouter's own.
-- **Local model.** Qwen3.5-4B with vision, run by llama.cpp's server on
+- **Local model.** Qwen3.5-4B with vision (or the smaller, faster
+  LFM3-Omni-2B through `SYNTHIA_LOCAL_MODEL`), run by llama.cpp's server on
   loopback with a fresh port and key per launch. `synthia models` lists,
   installs and removes it and the llama.cpp builds, resumably, verified by
   SHA-256 and within the disk budget. Installed builds are tried in the order

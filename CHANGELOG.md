@@ -99,6 +99,20 @@ All notable changes are recorded here. The format follows
   the log says so. Any other Messages API address is a `[providers.<name>]`
   table with `dialect = "anthropic"`. A `[providers.anthropic]` table in
   `providers.toml` is now refused, since the name is built in: rename it.
+- `SYNTHIA_LOCAL_MODEL=lfm3-omni-2b` runs LFM3-Omni-2B (1.50 GB) instead of
+  Qwen3.5-4B, for a machine short of memory or time. On the same 24 tasks it
+  answered 2.3 to 2.9 times as many tokens per second in 2.0 GB less memory
+  once loaded (3.5 GB less at peak), read screens and called tools as well, and
+  got 3 of 8 arithmetic questions right to Qwen's 7. Qwen3.5-4B stays the default. LFM3-Omni-2B's licence is not an
+  OSI licence; see `docs/adr/0006-local-runtime-and-model.md`.
+
+### Changed
+
+- llama.cpp is pinned to build `b13132` (was `b11130`), which LFM3-Omni-2B
+  needs. An installed `b11130` build is no longer used or listed:
+  `synthia models install` fetches the new one, and the old folder under
+  `SYNTHIA_HOME/runtimes`, which still counts toward `SYNTHIA_DISK_BUDGET_GB`,
+  can be deleted.
 
 ### Fixed
 

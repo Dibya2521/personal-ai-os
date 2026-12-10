@@ -1,3 +1,4 @@
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -105,7 +106,7 @@ async def test_a_runtime_is_unpacked_marked_and_its_archives_removed(
         "cudart64_12.dll",
         "llama-server.exe",
     ]
-    assert (path / COMPLETE_MARKER).read_text(encoding="utf-8") == "b11130\n"
+    assert (path / COMPLETE_MARKER).read_text(encoding="utf-8") == f"{CUDA.build}\n"
     assert not (tmp_path / "downloads" / CUDA.id).exists()
     assert models.of.installed(CUDA)
     assert not models.of.installed(CPU)
@@ -146,7 +147,7 @@ async def test_an_archive_too_big_once_unpacked_is_kept_but_not_unpacked(
 ) -> None:
     models = installer(tmp_path, Files(), budget=512 * 1024)
 
-    with pytest.raises(DiskBudgetError, match=r"installing llama\.cpp-b11130-linux"):
+    with pytest.raises(DiskBudgetError, match=rf"installing {re.escape(BOMB.id)}"):
         await models.install(BOMB)
     assert not models.of.path_of(BOMB).exists()
     assert (tmp_path / "downloads" / BOMB.id / "bomb.zip").is_file()

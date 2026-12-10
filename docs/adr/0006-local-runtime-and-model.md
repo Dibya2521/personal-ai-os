@@ -27,7 +27,7 @@ programs.
   2.55 GB for the model and 0.63 GB for the projector (binary gigabytes, as
   `synthia models` shows them).
 - **Every file is pinned by SHA-256**, and llama.cpp is pinned to one build,
-  `b11130`, with the digests GitHub publishes for its assets. llama.cpp
+  `b13132`, with the digests GitHub publishes for its assets. llama.cpp
   publishes several builds a day, all marked prerelease, and its "latest"
   release carries none of the binaries, so a build tag is the only stable pin.
   A download gets its final name only after its size and digest match, so a
@@ -101,3 +101,39 @@ default thread count is expected to be smaller (not yet measured; that run
 waits for an idle machine). Loading took 12.5 to 15 seconds, well inside the
 180-second start timeout, minutes after earlier runs had read the model; a
 first load after a restart was not measured here.
+
+## Revisited: build b13132 and an opt-in smaller model (2026-12-10)
+
+llama.cpp moved from `b11130` to `b13132`, because LFM3-Omni-2B needs `b11960`
+or newer. On `b13132`, with SYNTHIA's own launch flags and key, both models
+loaded and gave what SYNTHIA reads: the `prompt_progress` keys (`total`,
+`cache`, `processed`, `time_ms`), `{"success": true}` for `reasoning_end` on a
+live completion, 200 with `{"success": false}` for an unknown id, 400 for an
+unknown action, a tool call, and 401 without the key.
+
+Qwen3.5-4B stays the default. `SYNTHIA_LOCAL_MODEL=lfm3-omni-2b` selects
+LFM3-Omni-2B (Q4_K_M with its Q8_0 projector, 1.50 GB), for a machine short of
+memory or time. Both ran the same 24 tasks with known answers, on Vulkan, at
+temperature 0 with thinking off:
+
+| | Qwen3.5-4B | LFM3-Omni-2B |
+|---|---|---|
+| Screen questions | 8 of 8 | 8 of 8 |
+| Tool calls | 8 of 8 | 8 of 8 |
+| Arithmetic and logic | 7 of 8 | 3 of 8 |
+| Answer tokens/s (medians) | 3.0 to 3.9 | 8.5 to 10.2 |
+| Server memory, loaded and peak | 4,725 and 6,463 MB | 2,685 and 2,948 MB |
+
+A test run of another project kept the processor busy during both, so the speeds
+compare with each other, not with the table above.
+
+Through `synthia chat`, asked "Which local model are you running on? Then use
+the calculator tool: what is 1234 * 5678?", Qwen3.5-4B called the calculator
+and answered 7,006,652. LFM3-Omni-2B called nothing and answered 7,009,152, the
+same with thinking off or medium; asked the second question alone, it called
+the calculator and answered correctly. Its template renders the tools, and it
+writes no thinking even when asked to, so the miss is the model's. On
+LFM3-Omni-2B, check any number it works out without a tool. LFM3-Omni-2B also takes
+audio and speaks, which SYNTHIA does not use yet. Its licence, the LFM Open
+License v1.0, is not an OSI licence: use by an organisation with more than
+US$10 million a year in revenue needs a licence from Liquid AI.

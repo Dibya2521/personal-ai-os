@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-LLAMA_CPP_BUILD: Final = "b11130"
+LLAMA_CPP_BUILD: Final = "b13132"
 _RELEASES: Final = (
     f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_BUILD}"
 )
@@ -256,17 +256,17 @@ def _hugging_face(  # noqa: PLR0913
     )
 
 
-# From GET https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b11130.
+# From GET https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b13132.
 RUNTIMES: Final = (
     Runtime(
         Target.WINDOWS_X64,
         Backend.CPU,
         (
             _release(
-                "llama-b11130-bin-win-cpu-x64.zip",
-                18_558_075,
+                "llama-b13132-bin-win-cpu-x64.zip",
+                25_646_806,
                 # pragma: allowlist nextline secret
-                "147b02e233de5136bc7f80b1a16ce7040a675bc91c908bfeb0c2abfec08ba716",
+                "a6e7c6fc3473e09dd2af53cb6a1ee5db97278afa27e8e423d88098e698819938",
             ),
         ),
     ),
@@ -275,10 +275,10 @@ RUNTIMES: Final = (
         Backend.VULKAN,
         (
             _release(
-                "llama-b11130-bin-win-vulkan-x64.zip",
-                32_123_579,
+                "llama-b13132-bin-win-vulkan-x64.zip",
+                38_756_552,
                 # pragma: allowlist nextline secret
-                "dd7eead919e618e2b4112819a98369691852caf23b243e5d8d8eefe72bed5322",
+                "19059082b3e4d7bc300a0283c15238fb0e3050d366195a4d1248df429b3c33fa",
             ),
         ),
     ),
@@ -287,10 +287,10 @@ RUNTIMES: Final = (
         Backend.CUDA,
         (
             _release(
-                "llama-b11130-bin-win-cuda-12.4-x64.zip",
-                253_783_111,
+                "llama-b13132-bin-win-cuda-12.4-x64.zip",
+                377_353_485,
                 # pragma: allowlist nextline secret
-                "f91cdc739d60be1111622ce1db0e3d3b225ddbbaa550b3a017c2f4aace36aaa3",
+                "5f65acd7c7f9c00be902b79d7fc40d405203c2bd3447672f331f5b237d99aeb9",
             ),
             _release(
                 "cudart-llama-bin-win-cuda-12.4-x64.zip",
@@ -305,10 +305,10 @@ RUNTIMES: Final = (
         Backend.CPU,
         (
             _release(
-                "llama-b11130-bin-ubuntu-x64.tar.gz",
-                16_996_245,
+                "llama-b13132-bin-ubuntu-x64.tar.gz",
+                23_861_853,
                 # pragma: allowlist nextline secret
-                "85b47d65f8b0cb31ba9f83b66389405a7f814f3ac858728d235294270afb2b7a",
+                "881768c96a88784bfd9e90e68855612ab3929a03c2e58c80b5492fa396588529",
             ),
         ),
     ),
@@ -317,10 +317,10 @@ RUNTIMES: Final = (
         Backend.VULKAN,
         (
             _release(
-                "llama-b11130-bin-ubuntu-vulkan-x64.tar.gz",
-                30_600_381,
+                "llama-b13132-bin-ubuntu-vulkan-x64.tar.gz",
+                36_699_547,
                 # pragma: allowlist nextline secret
-                "26e264ebe831519538622f03dc852cbe7c3985e58a7af1f7840d8ec2f9f4bacc",
+                "96e875d4870a1d0607132b4447a19ef01ea1551f51c25515e97ff4fbf6ad5b2f",
             ),
         ),
     ),
@@ -329,16 +329,16 @@ RUNTIMES: Final = (
         Backend.CUDA,
         (
             _release(
-                "llama-b11130-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                168_876_350,
+                "llama-b13132-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                230_758_890,
                 # pragma: allowlist nextline secret
-                "4fbafbc7880f059775799248b0c7fc111bea48e1fb62897053ed5250fe5f464c",
+                "bacf304de36f0c606f18c9d68a211365c3c9f238f2ff157c1c8adaf57e27a330",
             ),
             _release(
-                "cudart-llama-b11130-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                594_373_751,
+                "cudart-llama-b13132-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                594_379_619,
                 # pragma: allowlist nextline secret
-                "edad9908a6bff31322d47bcd4fed5d983b60b8478f3eb1c8264a4f7e974ccae6",
+                "1bc9525a3df676369a8ab0dfd1e5978002f27b2da272af70e2fc0259f19f90cc",
             ),
         ),
     ),
@@ -347,10 +347,10 @@ RUNTIMES: Final = (
         Backend.METAL,
         (
             _release(
-                "llama-b11130-bin-macos-arm64.tar.gz",
-                11_200_079,
+                "llama-b13132-bin-macos-arm64.tar.gz",
+                17_266_103,
                 # pragma: allowlist nextline secret
-                "eee14b0d2c3915b1c45a4577886f4ef4f9f616914a40b22d836f1c4ef351530a",
+                "32af61fb235f2cced4a291977c425926884e6f2dc59bdd72017fa8285cabe7db",
             ),
         ),
     ),
@@ -359,10 +359,10 @@ RUNTIMES: Final = (
         Backend.CPU,
         (
             _release(
-                "llama-b11130-bin-macos-x64.tar.gz",
-                11_236_436,
+                "llama-b13132-bin-macos-x64.tar.gz",
+                12_840_545,
                 # pragma: allowlist nextline secret
-                "872b176393d769241cc995fafc6db33e969f20d8fc54900a2a11e39dfd475e97",
+                "74bfdbd08e8443ed6773c5027c9b2b9b71a5c557da68e95fffae665fa7d7cc34",
             ),
         ),
     ),
@@ -373,8 +373,13 @@ _QWEN_REVISION: Final = (
     # pragma: allowlist nextline secret
     "e87f176479d0855a907a41277aca2f8ee7a09523"
 )
+_LFM3_REPO: Final = "LiquidAI/LFM3-Omni-2B-GGUF"
+_LFM3_REVISION: Final = (
+    # pragma: allowlist nextline secret
+    "d508b88f08a5b4286f2d2805a6a8d69a0ff44c72"
+)
 
-# From GET https://huggingface.co/api/models/unsloth/Qwen3.5-4B-GGUF and its tree.
+# From GET https://huggingface.co/api/models/<repo> and its tree.
 MODELS: Final = (
     Model(
         "qwen3.5-4b",
@@ -396,6 +401,30 @@ MODELS: Final = (
             672_423_616,
             # pragma: allowlist nextline secret
             "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+        ),
+    ),
+    # Opt-in: 2.3 to 2.9 times Qwen's tokens per second in 2 GB less memory,
+    # but 3 of 8 arithmetic questions right to Qwen's 7. Its licence is not OSI.
+    Model(
+        "lfm3-omni-2b",
+        _LFM3_REPO,
+        _LFM3_REVISION,
+        "lfm1.0",
+        _hugging_face(
+            _LFM3_REPO,
+            _LFM3_REVISION,
+            "LFM3-Omni-2B-Q4_K_M.gguf",
+            1_099_630_080,
+            # pragma: allowlist nextline secret
+            "9f8d30e9d4fd7a9349d586e077988229b3ca0a0e4ad730897563d1eccc9893e2",
+        ),
+        _hugging_face(
+            _LFM3_REPO,
+            _LFM3_REVISION,
+            "mmproj-LFM3-Omni-2B-Q8_0.gguf",
+            506_842_528,
+            # pragma: allowlist nextline secret
+            "8a25f9d1931244429de404fccacfb7fb933970a36aa5688d2f5069f29c6b27b1",
         ),
     ),
 )

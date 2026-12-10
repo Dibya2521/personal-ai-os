@@ -131,7 +131,17 @@ def test_this_laptops_download_is_the_recorded_total() -> None:
     builds = recommended(Target.WINDOWS_X64, nvidia=False)
     model = find(DEFAULT_LOCAL_MODEL)
 
-    assert sum(b.size for b in builds) + model.size == 3_464_043_158
+    assert sum(b.size for b in builds) + model.size == 3_477_764_862
+
+
+def test_the_default_stays_qwen_and_lfm3_is_the_smaller_choice() -> None:
+    qwen, lfm3 = find(DEFAULT_LOCAL_MODEL), find("lfm3-omni-2b")
+
+    assert isinstance(lfm3, Model)
+    assert DEFAULT_LOCAL_MODEL == "qwen3.5-4b"
+    assert lfm3.vision
+    assert lfm3.size == 1_099_630_080 + 506_842_528 < qwen.size
+    assert lfm3.licence == "lfm1.0"
 
 
 @pytest.mark.parametrize(

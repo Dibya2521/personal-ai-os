@@ -201,7 +201,8 @@ The completion id is the `id` field of each streamed chunk. The server answered
 the post with `{"success": true}`, and the answer began 1.2 seconds later,
 after two more thinking chunks that were already on their way. The server
 answers an unknown id with status 200 and `{"success": false}`, not with an
-error status, so the local model reads the reply body.
+error status, so the local model reads the reply body. On b13132, Qwen3.5-4B
+and LFM3-Omni-2B gave the same answers, and an unknown action gave 400.
 
 The chat sends `auto` on every turn by default. `/think off|low|medium|high|auto`
 changes the level from the next turn on. While the model thinks, a dim

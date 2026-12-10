@@ -21,6 +21,7 @@ from synthia.interfaces.model_commands import (
 )
 from synthia.kernel.config import DEFAULT_LOCAL_MODEL
 from synthia.models.catalogue import (
+    LLAMA_CPP_BUILD,
     MODELS,
     Backend,
     Target,
@@ -38,7 +39,8 @@ from tests.models.fakes import CPU, MODEL, Files
 
 runner = CliRunner()
 WINDOWS = Machine(Target.WINDOWS_X64, nvidia=False)
-WINDOWS_CPU = "llama.cpp-b11130-windows-x64-cpu"
+WINDOWS_CPU = f"llama.cpp-{LLAMA_CPP_BUILD}-windows-x64-cpu"
+LINUX_CPU = f"llama.cpp-{LLAMA_CPP_BUILD}-linux-x64-cpu"
 
 
 def console() -> tuple[Console, io.StringIO]:
@@ -69,6 +71,7 @@ def test_suggested_is_the_builds_the_configured_model_and_the_embedder() -> None
 
 def test_the_configured_model_must_be_a_catalogue_model() -> None:
     assert configured(DEFAULT_LOCAL_MODEL) is find(DEFAULT_LOCAL_MODEL)
+    assert configured("lfm3-omni-2b") is find("lfm3-omni-2b")
     with pytest.raises(KeyError, match="gpt-5"):
         configured("gpt-5")
     with pytest.raises(KeyError):
@@ -90,7 +93,7 @@ def test_the_list_shows_each_state_and_marks_the_picks(tmp_path: Path) -> None:
     models = Installer(tmp_path, BYTES_PER_GB)
     cpu = models.path_of(find(WINDOWS_CPU))
     cpu.mkdir(parents=True)
-    (cpu / COMPLETE_MARKER).write_text("b11130\n", encoding="utf-8")
+    (cpu / COMPLETE_MARKER).write_text(f"{LLAMA_CPP_BUILD}\n", encoding="utf-8")
     model = MODELS[0]
     assert model.id == DEFAULT_LOCAL_MODEL
     models.path_of(model).mkdir(parents=True)
@@ -101,11 +104,13 @@ def test_the_list_shows_each_state_and_marks_the_picks(tmp_path: Path) -> None:
 
     # A row reads: [mark] name size unit state.
     rows = {line.split()[-4]: line.split() for line in out.getvalue().splitlines()[1:]}
-    assert rows[WINDOWS_CPU] == ["*", WINDOWS_CPU, "17.7", "MB", "installed"]
+    assert rows[WINDOWS_CPU] == ["*", WINDOWS_CPU, "24.5", "MB", "installed"]
     assert rows[DEFAULT_LOCAL_MODEL][0] == "*"
     assert rows[DEFAULT_LOCAL_MODEL][-1] == "partial"
-    assert rows["llama.cpp-b11130-linux-x64-cpu"][0] != "*"
-    assert rows["llama.cpp-b11130-linux-x64-cpu"][-1] == "-"
+    assert rows["lfm3-omni-2b"][0] != "*"
+    assert rows["lfm3-omni-2b"][-1] == "-"
+    assert rows[LINUX_CPU][0] != "*"
+    assert rows[LINUX_CPU][-1] == "-"
     minilm = "all-minilm-l6-v2-int8"
     assert rows[minilm] == ["*", minilm, "22.4", "MB", "-"]
     assert rows["bge-small-en-v1.5"][0] != "*"
@@ -207,7 +212,7 @@ def test_install_asks_first_and_no_means_nothing(
 
     assert result.exit_code == 0
     assert "all-minilm-l6-v2-int8                22.4 MB to download" in result.stdout
-    assert "download 3.25 GB and install? [y/N]" in result.stdout
+    assert "download 3.26 GB and install? [y/N]" in result.stdout
     assert "nothing installed" in result.stdout
 
 
